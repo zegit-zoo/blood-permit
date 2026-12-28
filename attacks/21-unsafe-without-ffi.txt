@@ -1,0 +1,7 @@
+// expect: service_wiring
+namespace shop.attack
+
+pub fn go() -> u8 needs { std.Unsafe } {
+    let p: std.ffi.Ptr<u8> = std.ffi.Ptr.from_raw(8)
+    p.read()
+}

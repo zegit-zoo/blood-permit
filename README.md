@@ -23,7 +23,8 @@ pub fn handle_refund(order: str) -> str needs { shop_auth.Authz } fails { permit
 
 - **No proof, no call.** `refund` can't be called without a `Grant` for that exact permission.
 - **The order comes from the proof**, so code can't check one order and refund another.
-- **A grant is used exactly once.** Copying, reusing or dropping one doesn't compile.
+- **A grant is used at most once.** Copying or reusing one doesn't compile, and neither does
+  forgetting to use it. If a later step in the same call fails, an unused grant is dropped.
 - **Handlers declare it.** `needs { shop_auth.Authz }` is part of the signature.
 
 ## How it works
@@ -54,13 +55,20 @@ sh attacks/run.sh
 ```
 
 `attacks/` holds ways to cheat from handler code. The script tries each one and fails if Blood's
-answer changes. `00` is honest code that must compile.
+answer changes, or if a package here mentions `ffi`. `00` is honest code that must compile. `17`, `19`
+and `20` compile too, and this README says why.
 
 ## What it does not do
 
-- **One touch can give two grants** (attack `17` compiles). Your server must mark a touch as spent.
+- **One touch can give two grants** (attack `17` compiles). Mark the touch as spent in your `Authz`
+  layer's `judge`. One answer from `judge` gives at most one grant (attack `18`).
 - **It does not protect against your auth package.** Review that package with care.
-- **It does not cover unsafe or native code.** The attacks use safe Blood only.
+- **`needs { Authz }` does not say who is asking.** Any code that can get a `Subject` can ask as that
+  person (attack `19` compiles). Never let a public function return a `Subject` without checking a
+  secret, such as a session token. The `sign_in` functions in the examples are stand-ins that don't.
+- **It does not hold against native code.** A package with `ffi` in its manifest can write to raw
+  memory and turn a no into a yes, even with `caps: []`. Trust such a package, and any dependency you
+  give `allow_ffi`, as much as your auth package.
 - It has no sign-in, sessions, storage, audit log or expiry. Rules are a role, a permission and a
   resource.
 

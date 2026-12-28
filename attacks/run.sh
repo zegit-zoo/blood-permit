@@ -4,6 +4,11 @@ cd "$(dirname "$0")/.." || exit 1
 target=examples/shop/attack.blood
 trap 'rm -f "$target"' EXIT
 bad=0
+# A package with `ffi` in its manifest can write to raw memory, and so forge a grant.
+if grep -l 'ffi' lib/package.blood examples/*/package.blood; then
+  echo 'FAIL these manifests mention ffi, and none should'
+  bad=1
+fi
 for a in attacks/*.txt; do
   want=$(sed -n '1s/^\/\/ expect: //p' "$a")
   cp "$a" "$target"

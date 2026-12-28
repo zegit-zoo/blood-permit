@@ -1,0 +1,8 @@
+// expect: compiles
+namespace shop.attack
+
+priv fn pair(move g: permit.Grant<shop_auth.Shop, shop_auth.RefundOrder>, n: u64) -> str { shop.refund(move g) }
+priv fn no() -> u64 fails { NotFound } { fail NotFound {} }
+pub fn go() -> str needs { shop_auth.Authz } fails { permit.Denied } {
+    try { pair(shop_auth.authorize<shop_auth.RefundOrder>("o-2")?, no()?) } catch { NotFound {} => "dropped", _ => ? }
+}

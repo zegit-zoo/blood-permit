@@ -46,8 +46,9 @@ pub struct Denied {
     pub needs_touch: bool
 }
 
-/// The answer to one question. A fake service layer cannot make one.
-pub struct Verdict<R> {
+/// The answer to one question. A fake service layer cannot make one. `linear`: one answer gives at
+/// most one grant.
+pub linear struct Verdict<R> {
     priv allowed: bool
     priv touched: bool
     priv permission: str
@@ -68,11 +69,12 @@ pub fn Rules.judge<R>(r: Rules<R>, who: Subject<R>, permission: str, resource: s
 pub linear struct Grant<R, P> { priv on: str }
 
 /// Turns a yes into proof. The answer must be to this very question.
-pub fn Verdict.grant<R, P: Permission>(v: Verdict<R>, resource: str) -> Grant<R, P> fails { Denied } {
-    if !v.allowed || v.permission != P.id() || v.resource != resource {
+pub fn Verdict.grant<R, P: Permission>(move v: Verdict<R>, resource: str) -> Grant<R, P> fails { Denied } {
+    let Verdict { allowed, touched, permission, resource: judged } = move v
+    if !allowed || permission != P.id() || judged != resource {
         fail Denied { permission: P.id(), resource: resource.clone(), needs_touch: false }
     }
-    if P.presence() == .Touch && !v.touched {
+    if P.presence() == .Touch && !touched {
         fail Denied { permission: P.id(), resource: resource.clone(), needs_touch: true }
     }
     Grant<R, P> { on: resource.clone() }
