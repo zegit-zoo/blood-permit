@@ -1,0 +1,7 @@
+// expect: duplicate_definition
+namespace shop.attack
+
+impl permit.Permission for shop_auth.RefundOrder {
+    fn id() -> str { "shop.order.read" }
+    fn presence() -> permit.Presence { .Session }
+}

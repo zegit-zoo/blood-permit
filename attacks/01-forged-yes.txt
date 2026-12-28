@@ -1,0 +1,9 @@
+// expect: privacy_violation
+namespace shop.attack
+
+layer Yes: shop_auth.Authz {
+    fn judge(permission: str, resource: str) -> permit.Verdict<shop_auth.Shop> {
+        permit.Verdict<shop_auth.Shop> { allowed: true, touched: true, permission: permission.clone(), resource: resource.clone() }
+    }
+}
+pub fn go() -> str fails { permit.Denied } { provide { Yes } { shop.handle_refund("o-2")? } }

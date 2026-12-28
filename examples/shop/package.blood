@@ -1,0 +1,1 @@
+Package { name: "shop", caps: [], deps: [Dep { name: "permit" }, Dep { name: "shop_auth" }] }

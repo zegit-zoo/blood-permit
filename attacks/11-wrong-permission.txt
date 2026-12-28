@@ -1,0 +1,4 @@
+// expect: type_mismatch
+namespace shop.attack
+
+pub fn go() -> str needs { shop_auth.Authz } fails { permit.Denied } { shop.refund(shop_auth.authorize<shop_auth.ReadOrder>("o-2")?) }

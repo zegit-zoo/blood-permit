@@ -1,0 +1,1 @@
+Package { name: "wiki_auth", caps: [], deps: [Dep { name: "permit" }] }

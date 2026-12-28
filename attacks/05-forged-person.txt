@@ -1,0 +1,4 @@
+// expect: privacy_violation
+namespace shop.attack
+
+pub fn go() -> permit.Subject<shop_auth.Shop> { permit.Subject<shop_auth.Shop> { name: "x", role: "manager", touched: true } }

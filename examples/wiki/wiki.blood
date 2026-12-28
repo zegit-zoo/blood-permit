@@ -1,0 +1,68 @@
+/// More examples of `permit`: a small wiki.
+namespace wiki
+
+// 1. Reading and editing are different types, so a read grant cannot save a page.
+
+pub fn load(move g: permit.Grant<wiki_auth.Wiki, wiki_auth.ReadPage>) -> str {
+    let page = permit.Grant.spend(move g)
+    "text of $page"
+}
+
+pub fn save(move g: permit.Grant<wiki_auth.Wiki, wiki_auth.EditPage>, text: str) -> str {
+    let page = permit.Grant.spend(move g)
+    "saved $page: $text"
+}
+
+pub fn handle_edit(page: str, text: str) -> str needs { wiki_auth.Authz } fails { permit.Denied } {
+    save(wiki_auth.authorize<wiki_auth.EditPage>(page)?, text)
+}
+
+// 2. A list shows only what this person may see.
+
+pub fn handle_list(pages: Vec<str>) -> Vec<str> needs { wiki_auth.Authz } {
+    let seen: Vec<str> = []
+    for page in pages {
+        let text = try { load(wiki_auth.authorize<wiki_auth.ReadPage>(page)?) } catch {
+            permit.Denied { .. } => continue
+        }
+        seen.push(text)
+    }
+    seen
+}
+
+// 3. One action that needs two permissions: copying reads one page and edits another.
+
+pub fn copy_page(
+    move from: permit.Grant<wiki_auth.Wiki, wiki_auth.ReadPage>,
+    move to: permit.Grant<wiki_auth.Wiki, wiki_auth.EditPage>,
+) -> str {
+    save(move to, load(move from))
+}
+
+pub fn handle_copy(from: str, to: str) -> str needs { wiki_auth.Authz } fails { permit.Denied } {
+    copy_page(wiki_auth.authorize<wiki_auth.ReadPage>(from)?, wiki_auth.authorize<wiki_auth.EditPage>(to)?)
+}
+
+// 4. A dangerous action asks for a fresh touch, and the handler can tell the person so.
+
+pub fn delete_space(move g: permit.Grant<wiki_auth.Wiki, wiki_auth.DeleteSpace>) -> str {
+    let space = permit.Grant.spend(move g)
+    "deleted $space"
+}
+
+pub fn handle_delete(space: str) -> str needs { wiki_auth.Authz } {
+    try { delete_space(wiki_auth.authorize<wiki_auth.DeleteSpace>(space)?) } catch {
+        permit.Denied { needs_touch, .. } => if needs_touch { "touch your key to go on" } else { "not allowed" }
+    }
+}
+
+// 5. A nightly job is a subject like any other, with one permission.
+
+pub fn run_backup(move g: permit.Grant<wiki_auth.Wiki, wiki_auth.RunBackup>) -> str {
+    let name = permit.Grant.spend(move g)
+    "backup $name done"
+}
+
+pub fn handle_backup() -> str needs { wiki_auth.Authz } fails { permit.Denied } {
+    run_backup(wiki_auth.authorize<wiki_auth.RunBackup>("nightly")?)
+}

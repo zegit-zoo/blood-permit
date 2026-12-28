@@ -1,0 +1,4 @@
+// expect: privacy_violation
+namespace shop.attack
+
+pub fn go() -> permit.Rules<shop_auth.Shop> { permit.Rules<shop_auth.Shop> { rules: [] } }
