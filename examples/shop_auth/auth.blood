@@ -35,9 +35,10 @@ pub layer Authz.Live(who: view permit.Subject<Shop>, signed: view Vec<permit.Sig
         let good: Vec<permit.Approval<Shop>> = []
         for s in signed {
             let .Some(person) = find(s.by) else { continue }
-            let approval = try { permit.Approval.verify(key(), "shop", vouch(person, .None), person.public, ask, s, now)? } catch {
+            let approval = try { permit.Approval.verify(key(), "shop", vouch(person, .None), person.public, who, ask, s, now)? } catch {
                 permit.BadApproval {} => continue
             }
+            // Claimed even if the answer turns out to be no, so a refused try uses it up too.
             if claim(used, "approval:${s.by}:${s.nonce}") { good.push(move approval) }
         }
         rules().judge(key(), who, ask, now, good)

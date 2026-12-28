@@ -51,6 +51,12 @@ pub fn Subject.vouch<R>(key: R, name: str, role: str, passkey_at: Option<u64>) -
     Subject<R> { name: name.clone(), role: role.clone(), passkey_at, limits: [] }
 }
 
+/// Who this is, for messages and logs.
+pub fn Subject.name<R>(who: Subject<R>) -> str { who.name.clone() }
+
+/// Every limit on this subject. A token made for it must carry them all.
+pub fn Subject.limits<R>(who: Subject<R>) -> Vec<Limit> { who.limits.clone() }
+
 /// Takes rights away. It needs no key, because a limit can never add any.
 pub fn Subject.narrow<R>(move who: Subject<R>, move limit: Limit) -> Subject<R> {
     let Subject { name, role, passkey_at, limits } = move who
@@ -98,7 +104,7 @@ pub fn Rules.judge<R>(r: Rules<R>, key: R, who: Subject<R>, ask: Ask, now: u64, 
     let approved = false
     let seconded = false
     for a in approvals {
-        if a.ask != ask || now >= a.until || !role_allows(r, a.by, ask, now) { continue }
+        if a.asker != who.name || a.ask != ask || now >= a.until || !role_allows(r, a.by, ask, now) { continue }
         if a.by.name == who.name { approved = true } else { seconded = true }
     }
     Verdict<R> { allowed: role_allows(r, who, ask, now), fresh, approved, seconded, ask: ask.clone() }

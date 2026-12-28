@@ -44,10 +44,21 @@ pub fn sign_in_request(parts: [permit.request.Part], params: permit.request.Para
 /// Made up here. A real project loads a random secret that only the server has.
 priv fn token_root() -> [u8; 32] { std.crypto.sha256(std.bytes.of_str("example root secret")) }
 
-/// Gives a person a token for a program to use. It can never do more than the limit says.
-pub fn token_for(session: str, move limit: permit.Limit) -> permit.token.Token fails { permit.token.BadToken } {
-    let .Some(person) = find(session) else { fail permit.token.BadToken {} }
-    permit.token.mint(token_root(), person.name, move limit)?
+/// Makes tokens for the person who is signed in, and for nobody else. It is a service for the same
+/// reason as `Authz`: a handler cannot build the layer, so it cannot make a token for someone else.
+pub service Tokens {
+    fn make(limit: permit.Limit) -> permit.token.Token fails { permit.token.BadToken }
+}
+
+/// A token never does more than `who` may. Limits already on `who` go along, so a token cannot be
+/// traded for a wider one.
+pub layer Tokens.Live(who: view permit.Subject<Shop>): Tokens needs { std.sys.Clock } {
+    fn make(limit: permit.Limit) -> permit.token.Token fails { permit.token.BadToken } {
+        if limit.until <= seconds() { fail permit.token.BadToken {} }
+        let t = permit.token.mint(token_root(), who.name(), limit.clone())?
+        for old in who.limits() { t = permit.token.narrow(move t, old.clone()) }
+        t
+    }
 }
 
 /// Signs in whoever holds a token, with every limit on it.

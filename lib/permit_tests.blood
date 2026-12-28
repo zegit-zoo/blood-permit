@@ -39,11 +39,11 @@ priv fn page(name: str) -> Ask { ask(Read { page: name.clone() }) }
 
 priv fn approve(realm: str, as_name: str, until: u64, now: u64) -> Approval<Realm> fails { BadApproval } {
     let seed: [u8; 32] = [3; 32]
-    let said = Statement { realm: realm.clone(), by: "ada", nonce: "n", until, ask: page("a") }
+    let said = Statement { realm: realm.clone(), by: "ada", asker: "ada", nonce: "n", until, ask: page("a") }
     let sig = std.crypto.ed25519_sign_bytes(seed, std.bytes.of_str(std.json.encode(said)))
     let signed = Signed { by: "ada", nonce: "n", until, signature: std.slice.to_vec(sig) }
     let who = Subject.vouch(Realm {}, as_name, "a", .None)
-    Approval.verify(Realm {}, "t", move who, std.crypto.ed25519_public(seed), page("a"), signed, now)?
+    Approval.verify(Realm {}, "t", move who, std.crypto.ed25519_public(seed), Subject.vouch(Realm {}, "ada", "a", .None), page("a"), signed, now)?
 }
 
 test "an approval is checked against its realm, its signer and the time" {
@@ -63,4 +63,11 @@ test "an approval of one action does not count for another" {
     let other = rules.judge(Realm {}, who, page("b"), 100, [approve("t", "ada", 160, 100)?])
     let Verdict { approved: no, .. } = move other
     assert !no
+}
+
+test "an approval does not count for another asker" {
+    let rules = Rules.load(Realm {}, [entry<Read>()], [role("a", [allow<Read>("*")])])?
+    let bo = Subject.vouch(Realm {}, "bo", "a", .None)
+    let Verdict { seconded, .. } = rules.judge(Realm {}, bo, page("a"), 100, [approve("t", "ada", 160, 100)?])
+    assert !seconded
 }

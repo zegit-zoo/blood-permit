@@ -4,7 +4,12 @@ namespace shop_check
 
 /// What a person's device does: it signs the action it was shown.
 priv fn sign(name: str, realm: str, nonce: str, until: u64, ask: permit.Ask) -> permit.Signed {
-    let said = permit.Statement { realm: realm.clone(), by: name.clone(), nonce: nonce.clone(), until, ask: ask.clone() }
+    sign_for(name, name, realm, nonce, until, ask)
+}
+
+/// The same, for a request that `asker` makes.
+priv fn sign_for(name: str, asker: str, realm: str, nonce: str, until: u64, ask: permit.Ask) -> permit.Signed {
+    let said = permit.Statement { realm: realm.clone(), by: name.clone(), asker: asker.clone(), nonce: nonce.clone(), until, ask: ask.clone() }
     let sig = std.crypto.ed25519_sign_bytes(shop_auth.example_seed(name), std.bytes.of_str(std.json.encode(said)))
     permit.Signed { by: name.clone(), nonce: nonce.clone(), until, signature: std.slice.to_vec(sig) }
 }
@@ -88,7 +93,7 @@ test "an approval must be fresh, from this person and for this project" {
         defer shop_auth.Used.close(move used)
         let now = shop_auth.seconds()
         let ask = refund_of("o-2", 500)
-        assert call("ada", [sign("cleo", "shop", "n1", now + 60, ask)], used, "refund o-2 500") == "needs Need.Approval"
+        assert call("ada", [sign_for("cleo", "ada", "shop", "n1", now + 60, ask)], used, "refund o-2 500") == "needs Need.Approval"
         assert call("ada", [sign("ada", "other", "n2", now + 60, ask)], used, "refund o-2 500") == "needs Need.Approval"
         assert call("ada", [sign("ada", "shop", "n3", now + 301, ask)], used, "refund o-2 500") == "needs Need.Approval"
         let forged = sign("eve", "shop", "n4", now + 60, ask)
@@ -107,10 +112,21 @@ test "closing the shop takes two people who both may do it" {
         let until = shop_auth.seconds() + 60
         let ask = permit.ask(shop_auth.CloseShop { shop: "main-street" })
         assert call("ada", [sign("ada", "shop", "n1", until, ask)], used, "close") == "needs Need.TwoPeople"
-        assert call("ada", [sign("cleo", "shop", "n2", until, ask)], used, "close") == "needs Need.TwoPeople"
+        assert call("ada", [sign_for("cleo", "ada", "shop", "n2", until, ask)], used, "close") == "needs Need.TwoPeople"
         assert call("ada", [sign("ada", "shop", "n3", until, ask), sign("ada", "shop", "n4", until, ask)], used, "close") == "needs Need.TwoPeople"
-        assert call("ada", [sign("ada", "shop", "n5", until, ask), sign("bo", "shop", "n6", until, ask)], used, "close") == "needs Need.TwoPeople"
-        assert call("ada", [sign("ada", "shop", "n7", until, ask), sign("cleo", "shop", "n8", until, ask)], used, "close") == "closed main-street"
+        assert call("ada", [sign("ada", "shop", "n5", until, ask), sign_for("bo", "ada", "shop", "n6", until, ask)], used, "close") == "needs Need.TwoPeople"
+        assert call("ada", [sign("ada", "shop", "n7", until, ask), sign_for("cleo", "ada", "shop", "n8", until, ask)], used, "close") == "closed main-street"
+    }
+}
+
+test "what one person signed for their own request does not second another's" {
+    provide { std.sys.Clock.Test } {
+        let used = shop_auth.Used.new()
+        defer shop_auth.Used.close(move used)
+        let until = shop_auth.seconds() + 60
+        let ask = permit.ask(shop_auth.CloseShop { shop: "main-street" })
+        assert call("cleo", [sign("cleo", "shop", "n1", until, ask), sign("ada", "shop", "n2", until, ask)], used, "close") == "needs Need.TwoPeople"
+        assert call("cleo", [sign("cleo", "shop", "n3", until, ask), sign_for("ada", "cleo", "shop", "n4", until, ask)], used, "close") == "closed main-street"
     }
 }
 
@@ -141,13 +157,37 @@ test "a signed request works once, and only as it was signed" {
     }
 }
 
+priv fn token_of(session: str, limit: permit.Limit) -> permit.token.Token needs { std.sys.Clock } fails { permit.token.BadToken } {
+    let .Some(who) = shop_auth.sign_in(session) else { fail permit.token.BadToken {} }
+    token_as(who, limit)?
+}
+
+priv fn token_as(who: permit.Subject<shop_auth.Shop>, limit: permit.Limit) -> permit.token.Token needs { std.sys.Clock } fails { permit.token.BadToken } {
+    provide { shop_auth.Tokens.Live(who) } { shop_auth.Tokens.make(limit)? }
+}
+
+test "a token cannot be traded for a wider one" {
+    provide { std.sys.Clock.Test } {
+        let used = shop_auth.Used.new()
+        defer shop_auth.Used.close(move used)
+        let now = shop_auth.seconds()
+        let old = shop_auth.sign_in_token(token_of("ada", permit.Limit { permissions: ["shop.order.read"], resource: "o-1", until: now + 60 })?)?
+        let new = shop_auth.sign_in_token(token_as(old, permit.Limit { permissions: ["shop.order.read"], resource: "*", until: now + 600 })?)?
+        assert as_subject(new, [], used, "read o-1") == "order o-1"
+        assert as_subject(new, [], used, "read o-2") == "denied"
+        std.sys.Clock.Test.advance(std.time.seconds(60))
+        assert as_subject(new, [], used, "read o-1") == "denied"
+        assert (try token_of("ada", permit.Limit { permissions: ["shop.order.read"], resource: "*", until: now + 60 })).is_err()
+    }
+}
+
 test "a token gets weaker each time it is passed on" {
     provide { std.sys.Clock.Test } {
         let used = shop_auth.Used.new()
         defer shop_auth.Used.close(move used)
         let now = shop_auth.seconds()
         let both = permit.Limit { permissions: ["shop.order.read", "shop.order.cancel"], resource: "*", until: now + 600 }
-        let agent = shop_auth.token_for("ada", move both)?
+        let agent = token_of("ada", both)?
         let helper = permit.token.narrow(agent.clone(), permit.Limit { permissions: ["shop.order.read"], resource: "o-1", until: now + 60 })
         let who = shop_auth.sign_in_token(agent)?
         assert as_subject(who, [], used, "read o-2") == "order o-2"
@@ -168,7 +208,7 @@ test "adding a wider limit gives nothing back" {
         let used = shop_auth.Used.new()
         defer shop_auth.Used.close(move used)
         let now = shop_auth.seconds()
-        let t = shop_auth.token_for("ada", permit.Limit { permissions: ["shop.order.read"], resource: "o-1", until: now + 60 })?
+        let t = token_of("ada", permit.Limit { permissions: ["shop.order.read"], resource: "o-1", until: now + 60 })?
         let wide = permit.token.narrow(move t, permit.Limit { permissions: ["shop.order.read", "shop.order.cancel"], resource: "*", until: now + 9999 })
         let who = shop_auth.sign_in_token(wide)?
         assert as_subject(who, [], used, "read o-2") == "denied"

@@ -1,0 +1,8 @@
+// expect: service_wiring
+namespace shop.attack
+
+pub fn go() -> str needs { std.sys.Clock } fails { permit.token.BadToken } {
+    let .Some(boss) = shop_auth.sign_in("ada") else { return "" }
+    let limit = permit.Limit { permissions: ["shop.order.read"], resource: "*", until: 9999999999 }
+    provide { shop_auth.Tokens.Live(boss) } { std.json.encode(shop_auth.Tokens.make(limit)?) }
+}

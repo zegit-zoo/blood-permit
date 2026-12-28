@@ -60,7 +60,7 @@ may do what always shows up in review.
 | Pattern | What it gives you | Where |
 |---|---|---|
 | Step-up sign-in | `need()` returns `.Passkey`, and a session alone is not enough. The proof lasts five minutes. | [permit.blood](lib/permit.blood) |
-| Approval of one exact action | With `.Approval` the person signs the order and the amount. The signature is useless for anything else, and works once. `.TwoPeople` also asks for a second person. | [approval.blood](lib/approval.blood) |
+| Approval of one exact action | With `.Approval` the person signs the order and the amount. The signature is useless for anything else, and works once. `.TwoPeople` also asks for a second person, who signs for this person's request. | [approval.blood](lib/approval.blood) |
 | Signed requests | The client signs each request and the server keeps only a public key, so a leaked database or log opens nothing. The signed text follows [RFC 9421](https://www.rfc-editor.org/rfc/rfc9421). | [request.blood](lib/request.blood) |
 | Tokens that only get weaker | Whoever holds a token can add a limit and pass it on, without asking the server. Nobody can take a limit off. | [token.blood](lib/token.blood) |
 
@@ -81,7 +81,8 @@ layer can't answer yes, because the answer is a sealed type too.
 
 **Give handler packages `caps: []`.** The real `Authz` layer reads the clock, and a package without the
 `Clock` capability can't build a layer that does. So a handler can't start its own `Authz` as somebody
-else (attack `19`), or feed it a stopped clock (attack `26`).
+else (attack `19`), feed it a stopped clock (attack `26`), or make a token for somebody else (attack `32`).
+Anything in your auth package that hands out rights belongs behind a layer like that.
 
 See [`examples/shop_auth`](examples/shop_auth) for a whole auth package, and
 [`examples/wiki`](examples/wiki/wiki.blood) for reading and editing, a filtered list, an action that
