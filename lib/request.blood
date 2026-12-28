@@ -1,0 +1,81 @@
+/// Signed API requests. The client keeps a private key and signs each request, and the server
+/// stores only the public key, so a leaked database or log opens nothing.
+///
+/// The signed text follows HTTP Message Signatures (RFC 9421) with Ed25519. This is only the part
+/// that builds and checks that text: it does not parse headers.
+namespace permit.request
+
+/// A part of the request that the signature covers, such as "@method" and "POST".
+pub struct Part {
+    pub name: str
+    pub value: str
+}
+
+pub struct Params {
+    pub created: u64
+    pub key_id: str
+    pub nonce: Option<str>
+}
+
+@derive(Copy)
+pub enum Refused {
+    /// The method, host, path, query, body digest or nonce is not signed.
+    Uncovered
+    /// A value could be read as something else once it is in the signed text.
+    Malformed
+    /// Older than `WINDOW`, or from the future.
+    Stale
+    BadSignature
+}
+
+/// How old a signed request may be, and how far a clock may run ahead. In seconds.
+pub const WINDOW: u64 = 60
+pub const AHEAD: u64 = 5
+
+priv fn plain(s: str) -> bool {
+    for c in s.chars() { if c < 32 || c > 126 { return false } }
+    true
+}
+
+priv fn quotable(s: str) -> bool { plain(s) && !s.contains("\"") && !s.contains("\\") }
+
+/// The text that is signed.
+pub fn base(parts: [Part], params: Params) -> str fails { Refused } {
+    let out = ""
+    let names: Vec<str> = []
+    for p in parts {
+        if !quotable(p.name) || !plain(p.value) || names.contains(p.name) { fail Refused.Malformed }
+        names.push(p.name.clone())
+        out.push("\"${p.name}\": ${p.value}\n")
+    }
+    if !quotable(params.key_id) { fail Refused.Malformed }
+    let quoted: Vec<str> = []
+    for n in names { quoted.push("\"$n\"") }
+    let list = std.text.join(quoted, " ")
+    out.push("\"@signature-params\": ($list);created=${params.created};keyid=\"${params.key_id}\"")
+    if params.nonce is .Some(n) {
+        if !quotable(n) { fail Refused.Malformed }
+        out.push(";nonce=\"$n\"")
+    }
+    out
+}
+
+/// The body digest, for the "content-digest" part.
+pub fn digest(body: [u8]) -> str {
+    let sum = std.enc.base64_str(std.crypto.sha256(body), .Standard)
+    "sha-256=:$sum:"
+}
+
+/// Checks a request. The caller builds `parts` from what really arrived, looks `public` up by
+/// `key_id`, and must also refuse a nonce it has seen before.
+pub fn verify(parts: [Part], params: Params, signature: [u8], public: [u8; 32], now: u64) fails { Refused } {
+    for want in ["@method", "@authority", "@path", "@query", "content-digest"] {
+        let found = false
+        for p in parts { if p.name == want { found = true } }
+        if !found { fail Refused.Uncovered }
+    }
+    if params.nonce.is_none() { fail Refused.Uncovered }
+    if params.created > now + AHEAD || params.created + WINDOW < now { fail Refused.Stale }
+    let text = std.bytes.of_str(base(parts, params)?)
+    if std.crypto.ed25519_verify_bytes(public, text, signature) != .Valid { fail Refused.BadSignature }
+}

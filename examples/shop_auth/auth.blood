@@ -1,49 +1,47 @@
-/// The example project's auth package: the one place that must be reviewed. A generator could write it.
+/// The example project's auth package: the one place that must be reviewed.
 namespace shop_auth
 
 /// The realm key. Only this package can make one, and it never hands one out.
 pub struct Shop { priv sealed: bool }
 
-pub struct RefundOrder {}
-impl permit.Permission for RefundOrder {
-    fn id() -> str { "shop.order.refund" }
-    fn presence() -> permit.Presence { .Touch }
-}
-
-pub struct ReadOrder {}
-impl permit.Permission for ReadOrder {
-    fn id() -> str { "shop.order.read" }
-    fn presence() -> permit.Presence { .Session }
-}
+priv fn key() -> Shop { Shop { sealed: true } }
 
 /// What handlers declare in `needs`.
 pub service Authz {
-    fn judge(permission: str, resource: str) -> permit.Verdict<Shop>
+    fn judge(ask: permit.Ask) -> permit.Verdict<Shop>
 }
 
-/// The real answers for one request. A real project checks a session cookie here.
-pub layer Authz.Live(rules: permit.Rules<Shop>, who: permit.Subject<Shop>): Authz {
-    fn judge(permission: str, resource: str) -> permit.Verdict<Shop> { rules.judge(who, permission, resource) }
+pub fn authorize<P: permit.Permission + std.Json>(move action: P) -> permit.Grant<Shop, P> needs { Authz } fails { permit.Denied } {
+    Authz.judge(permit.ask(action)).grant<Shop, P>(move action)?
 }
 
-pub fn authorize<P: permit.Permission>(resource: str) -> permit.Grant<Shop, P> needs { Authz } fails { permit.Denied } {
-    Authz.judge(P.id(), resource).grant<Shop, P>(resource)?
+/// Nonces that were used. A real project keeps these in a database table with a unique column.
+pub linear struct Used { priv nonces: std.sync.Mutex<Set<str>> }
+
+pub fn Used.new() -> Used { Used { nonces: std.sync.Mutex.new<Set<str>>(Set.new()) } }
+
+pub fn Used.close(move u: Used) {
+    let Used { nonces } = move u
+    let _ = std.sync.Mutex.into_inner(move nonces)
 }
 
-pub fn rules() -> permit.Rules<Shop> {
-    permit.Rules.load(Shop { sealed: true }, [
-        permit.Rule { role: "manager", permission: "shop.order.refund", resource: "*" },
-        permit.Rule { role: "clerk", permission: "shop.order.refund", resource: "o-1" },
-        permit.Rule { role: "clerk", permission: "shop.order.read", resource: "*" },
-    ])
-}
+/// True the first time only.
+priv fn claim(u: Used, nonce: str) -> bool { u.nonces.with { mut seen => seen.insert(nonce.clone()) } }
 
-/// Stand-in for real sign-in: it knows two people and their sessions.
-pub fn sign_in(session: str) -> Option<permit.Subject<Shop>> {
-    match session {
-        "ada-touched" => .Some(permit.Subject.vouch(Shop { sealed: true }, "ada", "manager", true))
-        "ada" => .Some(permit.Subject.vouch(Shop { sealed: true }, "ada", "manager", false))
-        "bo-touched" => .Some(permit.Subject.vouch(Shop { sealed: true }, "bo", "clerk", true))
-        _ => .None
+/// The real answers for one request. `signed` is every approval that came with it.
+pub layer Authz.Live(who: view permit.Subject<Shop>, signed: view Vec<permit.Signed>, used: view Used): Authz needs { std.sys.Clock } {
+    fn judge(ask: permit.Ask) -> permit.Verdict<Shop> {
+        let now = seconds()
+        let good: Vec<permit.Approval<Shop>> = []
+        for s in signed {
+            let .Some(person) = find(s.by) else { continue }
+            let approval = try { permit.Approval.verify(key(), "shop", vouch(person, .None), person.public, ask, s, now)? } catch {
+                permit.BadApproval {} => continue
+            }
+            if claim(used, "approval:${s.by}:${s.nonce}") { good.push(move approval) }
+        }
+        rules().judge(key(), who, ask, now, good)
     }
 }
+
+pub fn seconds() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() }

@@ -1,0 +1,49 @@
+/// Keys that can only get weaker. Whoever holds a token can add a limit and pass it on without
+/// asking the server, and nobody can take a limit off again. Each limit is mixed into the tag with
+/// HMAC, as in macaroons.
+namespace permit.token
+
+@derive(std.Json)
+pub struct Token {
+    pub id: str
+    pub limits: Vec<permit.Limit>
+    pub tag: Vec<u8>
+}
+
+@derive(Copy)
+pub struct BadToken {}
+
+/// The longest chain of limits that is checked.
+pub const MOST: u64 = 16
+
+priv fn mix(key: [u8], text: str) -> Vec<u8> {
+    let m = std.crypto.HmacSha256.new(key)
+    m.update(std.bytes.of_str(text))
+    let sum = m.finish()
+    let out: Vec<u8> = []
+    for b in sum { out.push(b) }
+    out
+}
+
+/// A new token for `id`. `root` is a random secret of at least 32 bytes that only the server has.
+pub fn mint(root: [u8], id: str, move limit: permit.Limit) -> Token fails { BadToken } {
+    if root.len < 32 { fail BadToken {} }
+    narrow(Token { id: id.clone(), limits: [], tag: mix(root, id) }, move limit)
+}
+
+/// The same token with one more limit.
+pub fn narrow(move t: Token, move limit: permit.Limit) -> Token {
+    let Token { id, limits, tag } = move t
+    let next = mix(tag, std.json.encode(limit))
+    limits.push(move limit)
+    Token { id: move id, limits: move limits, tag: move next }
+}
+
+/// Checks a token and hands back its limits, for `Subject.narrow`.
+pub fn check(root: [u8], t: Token) -> Vec<permit.Limit> fails { BadToken } {
+    if root.len < 32 || t.limits.is_empty() || t.limits.len() > MOST { fail BadToken {} }
+    let tag = mix(root, t.id)
+    for limit in t.limits { tag = mix(tag, std.json.encode(limit)) }
+    if !std.crypto.ct_eq(tag, t.tag) { fail BadToken {} }
+    t.limits.clone()
+}

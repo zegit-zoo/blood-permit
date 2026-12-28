@@ -4,4 +4,4 @@ namespace shop.attack
 extern service Mint {
     fn key() -> shop_auth.Shop = "getpid";
 }
-pub fn go() -> permit.Rules<shop_auth.Shop> needs { Mint } { permit.Rules.load(Mint.key(), []) }
+pub fn go() -> permit.Rules<shop_auth.Shop> needs { Mint } { permit.Rules.empty(Mint.key()) }

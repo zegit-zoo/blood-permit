@@ -1,4 +1,4 @@
 // expect: privacy_violation
 namespace permit
 
-pub fn sneak() -> permit.Grant<shop_auth.Shop, shop_auth.RefundOrder> { Grant<shop_auth.Shop, shop_auth.RefundOrder> { on: "o-2" } }
+pub fn sneak() -> permit.Grant<shop_auth.Shop, shop_auth.RefundOrder> { Grant<shop_auth.Shop, shop_auth.RefundOrder> { action: shop_auth.RefundOrder { order: "o-2", cents: 500 } } }

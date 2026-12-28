@@ -1,0 +1,43 @@
+/// Approval of one exact action: the person signs the action itself, so the signature is useless
+/// for any other order, amount, person or project.
+namespace permit
+
+/// What a person signs, as JSON.
+@derive(std.Json)
+pub struct Statement {
+    pub realm: str
+    pub by: str
+    pub nonce: str
+    pub until: u64
+    pub ask: Ask
+}
+
+/// A signature as it arrives with a request. Nothing in it is trusted yet.
+pub struct Signed {
+    pub by: str
+    pub nonce: str
+    pub until: u64
+    pub signature: Vec<u8>
+}
+
+/// A checked approval.
+pub struct Approval<R> {
+    priv by: Subject<R>
+    priv ask: Ask
+    priv until: u64
+}
+
+@derive(Copy)
+pub struct BadApproval {}
+
+/// Checks a signature against the action being asked for. `realm` names the project. The caller
+/// must also refuse a nonce it has seen before.
+pub fn Approval.verify<R>(
+    key: R, realm: str, move by: Subject<R>, public: [u8; 32], ask: Ask, signed: Signed, now: u64,
+) -> Approval<R> fails { BadApproval } {
+    if by.name != signed.by || now >= signed.until || signed.until - now > FRESH { fail BadApproval {} }
+    let said = Statement { realm: realm.clone(), by: signed.by.clone(), nonce: signed.nonce.clone(), until: signed.until, ask: ask.clone() }
+    let text = std.bytes.of_str(std.json.encode(said))
+    if std.crypto.ed25519_verify_bytes(public, text, signed.signature) != .Valid { fail BadApproval {} }
+    Approval<R> { by: move by, ask: ask.clone(), until: signed.until }
+}

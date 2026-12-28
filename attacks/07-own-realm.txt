@@ -2,8 +2,11 @@
 namespace shop.attack
 
 pub struct Mine {}
-pub fn go() -> str fails { permit.Denied } {
-    let rules = permit.Rules.load(Mine {}, [permit.Rule { role: "x", permission: "shop.order.refund", resource: "*" }])
-    let who = permit.Subject.vouch(Mine {}, "x", "x", true)
-    shop.refund(rules.judge(who, "shop.order.refund", "o-2").grant<Mine, shop_auth.RefundOrder>("o-2")?)
+pub fn go() -> str fails { permit.Denied, permit.BadCatalog } {
+    let rules = permit.Rules.load(Mine {}, [permit.entry<shop_auth.RefundOrder>()], [
+        permit.Role { name: "x", about: "", may: [permit.allow<shop_auth.RefundOrder>("*")] },
+    ])?
+    let who = permit.Subject.vouch(Mine {}, "x", "x", .None)
+    let action = shop_auth.RefundOrder { order: "o-2", cents: 500 }
+    shop.refund(rules.judge(Mine {}, who, permit.ask(action), 0, []).grant<Mine, shop_auth.RefundOrder>(move action)?)
 }

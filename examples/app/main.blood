@@ -1,12 +1,16 @@
+/// `blood run app.main` tries a few people.
 namespace app
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    let rules = shop_auth.rules()
-    for session in ["ada-touched", "ada", "bo-touched"] {
+pub fn main() needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let used = shop_auth.Used.new()
+    defer shop_auth.Used.close(move used)
+    for session in ["ada+passkey", "ada", "bo+passkey"] {
         let .Some(who) = shop_auth.sign_in(session) else { continue }
-        provide { shop_auth.Authz.Live(rules, who) } {
-            let line = try { shop.handle_refund("o-2")? } catch {
-                permit.Denied { permission, resource, needs_touch } => "denied $permission on $resource (needs touch: $needs_touch)"
+        let none: Vec<permit.Signed> = []
+        provide { shop_auth.Authz.Live(who, none, used) } {
+            let line = try { shop.handle_cancel("o-2")? } catch {
+                permit.Denied { permission, missing: .Some(need), .. } => "$permission needs more proof: $need"
+                permit.Denied { permission, resource, .. } => "denied $permission on $resource"
             }
             std.sys.Stdio.write_out("$session: $line\n")?
         }

@@ -1,0 +1,4 @@
+// expect: sealed_field_write
+namespace shop.attack
+
+pub fn go(mut who: permit.Subject<shop_auth.Shop>) { who.limits = [] }

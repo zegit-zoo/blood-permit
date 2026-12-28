@@ -1,0 +1,60 @@
+/// Stand-ins for real sign-in and a real user table. Every person and key here is made up.
+namespace shop_auth
+
+priv struct Person {
+    name: str
+    role: str
+    /// A real project keeps a passkey's public key here and checks WebAuthn, not bare Ed25519.
+    public: [u8; 32]
+}
+
+/// Example private keys, so that the tests can sign. Real ones never leave the person's device.
+pub fn example_seed(name: str) -> [u8; 32] { std.crypto.sha256(std.bytes.of_str("example key of $name")) }
+
+priv fn find(name: str) -> Option<Person> {
+    let role = match name {
+        "ada" | "cleo" => "manager"
+        "bo" => "clerk"
+        "stock-bot" => "robot"
+        _ => return .None
+    }
+    .Some(Person { name: name.clone(), role: role.clone(), public: std.crypto.ed25519_public(example_seed(name)) })
+}
+
+priv fn vouch(p: Person, passkey_at: Option<u64>) -> permit.Subject<Shop> { permit.Subject.vouch(key(), p.name, p.role, passkey_at) }
+
+/// The session is a name, and "+passkey" means one was just used.
+pub fn sign_in(session: str) -> Option<permit.Subject<Shop>> needs { std.sys.Clock } {
+    let fresh = session.ends_with("+passkey")
+    let .Some(person) = find(session.strip_suffix("+passkey") ?? session.clone()) else { return .None }
+    .Some(vouch(person, if fresh { .Some(seconds()) } else { .None }))
+}
+
+/// Signs in a program by the signature on its request. No secret is stored here.
+pub fn sign_in_request(parts: [permit.request.Part], params: permit.request.Params, signature: [u8], used: Used) -> permit.Subject<Shop>
+    needs { std.sys.Clock } fails { permit.request.Refused }
+{
+    let .Some(program) = find(params.key_id) else { fail permit.request.Refused.BadSignature }
+    permit.request.verify(parts, params, signature, program.public, seconds())?
+    let nonce = params.nonce ?? ""
+    if !claim(used, "request:${params.key_id}:$nonce") { fail permit.request.Refused.Stale }
+    vouch(program, .None)
+}
+
+/// Made up here. A real project loads a random secret that only the server has.
+priv fn token_root() -> [u8; 32] { std.crypto.sha256(std.bytes.of_str("example root secret")) }
+
+/// Gives a person a token for a program to use. It can never do more than the limit says.
+pub fn token_for(session: str, move limit: permit.Limit) -> permit.token.Token fails { permit.token.BadToken } {
+    let .Some(person) = find(session) else { fail permit.token.BadToken {} }
+    permit.token.mint(token_root(), person.name, move limit)?
+}
+
+/// Signs in whoever holds a token, with every limit on it.
+pub fn sign_in_token(t: permit.token.Token) -> permit.Subject<Shop> fails { permit.token.BadToken } {
+    let limits = permit.token.check(token_root(), t)?
+    let .Some(person) = find(t.id) else { fail permit.token.BadToken {} }
+    let who = vouch(person, .None)
+    for limit in limits { who = permit.Subject.narrow(move who, limit.clone()) }
+    who
+}

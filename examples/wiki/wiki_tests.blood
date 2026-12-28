@@ -1,45 +1,87 @@
 namespace wiki
 
 test "an editor edits and a reader does not" {
-    provide { wiki_auth.Authz.Live(wiki_auth.rules(), wiki_auth.sign_in("editor")) } {
-        assert handle_edit("lunch", "soup")? == "saved lunch: soup"
-    }
-    provide { wiki_auth.Authz.Live(wiki_auth.rules(), wiki_auth.sign_in("reader")) } {
-        assert (try handle_edit("lunch", "soup")).is_err()
+    provide { std.sys.Clock.Test } {
+        let rules = wiki_auth.rules()?
+        {
+            let who = wiki_auth.sign_in("editor")
+            provide { wiki_auth.Authz.Live(rules, who) } {
+                assert handle_edit("lunch", "soup")? == "saved lunch: soup"
+            }
+        }
+        {
+            let who = wiki_auth.sign_in("reader")
+            provide { wiki_auth.Authz.Live(rules, who) } {
+                assert (try handle_edit("lunch", "soup")).is_err()
+            }
+        }
     }
 }
 
 test "a list hides what a reader may not see" {
-    provide { wiki_auth.Authz.Live(wiki_auth.rules(), wiki_auth.sign_in("reader")) } {
-        assert handle_list(["handbook", "salaries", "lunch"]) == ["text of handbook", "text of lunch"]
+    provide { std.sys.Clock.Test } {
+        let rules = wiki_auth.rules()?
+        {
+            let who = wiki_auth.sign_in("reader")
+            provide { wiki_auth.Authz.Live(rules, who) } {
+                assert handle_list(["handbook", "salaries", "lunch"]) == ["text of handbook", "text of lunch"]
+            }
+        }
     }
 }
 
 test "copying needs both permissions" {
-    provide { wiki_auth.Authz.Live(wiki_auth.rules(), wiki_auth.sign_in("editor")) } {
-        assert handle_copy("handbook", "lunch")? == "saved lunch: text of handbook"
-    }
-    provide { wiki_auth.Authz.Live(wiki_auth.rules(), wiki_auth.sign_in("reader")) } {
-        assert (try handle_copy("handbook", "lunch")).is_err()
+    provide { std.sys.Clock.Test } {
+        let rules = wiki_auth.rules()?
+        {
+            let who = wiki_auth.sign_in("editor")
+            provide { wiki_auth.Authz.Live(rules, who) } {
+                assert handle_copy("handbook", "lunch")? == "saved lunch: text of handbook"
+            }
+        }
+        {
+            let who = wiki_auth.sign_in("reader")
+            provide { wiki_auth.Authz.Live(rules, who) } {
+                assert (try handle_copy("handbook", "lunch")).is_err()
+            }
+        }
     }
 }
 
-test "deleting a space needs an admin and a touch" {
-    provide { wiki_auth.Authz.Live(wiki_auth.rules(), wiki_auth.sign_in("admin")) } {
-        assert handle_delete("old") == "touch your key to go on"
-    }
-    provide { wiki_auth.Authz.Live(wiki_auth.rules(), wiki_auth.sign_in("admin+touch")) } {
-        assert handle_delete("old") == "deleted old"
-    }
-    provide { wiki_auth.Authz.Live(wiki_auth.rules(), wiki_auth.sign_in("editor+touch")) } {
-        assert handle_delete("old") == "not allowed"
+test "deleting a space needs an admin and a passkey" {
+    provide { std.sys.Clock.Test } {
+        let rules = wiki_auth.rules()?
+        {
+            let who = wiki_auth.sign_in("admin")
+            provide { wiki_auth.Authz.Live(rules, who) } {
+                assert handle_delete("old") == "use your passkey to go on"
+            }
+        }
+        {
+            let who = wiki_auth.sign_in("admin+passkey")
+            provide { wiki_auth.Authz.Live(rules, who) } {
+                assert handle_delete("old") == "deleted old"
+            }
+        }
+        {
+            let who = wiki_auth.sign_in("editor+passkey")
+            provide { wiki_auth.Authz.Live(rules, who) } {
+                assert handle_delete("old") == "not allowed"
+            }
+        }
     }
 }
 
 test "the backup job can back up and nothing else" {
-    provide { wiki_auth.Authz.Live(wiki_auth.rules(), wiki_auth.sign_in("backup-job")) } {
-        assert handle_backup()? == "backup nightly done"
-        assert (try handle_edit("lunch", "soup")).is_err()
-        assert handle_list(["handbook"]).is_empty()
+    provide { std.sys.Clock.Test } {
+        let rules = wiki_auth.rules()?
+        {
+            let who = wiki_auth.sign_in("backup-job")
+            provide { wiki_auth.Authz.Live(rules, who) } {
+                assert handle_backup()? == "backup nightly done"
+                assert (try handle_edit("lunch", "soup")).is_err()
+                assert handle_list(["handbook"]).is_empty()
+            }
+        }
     }
 }

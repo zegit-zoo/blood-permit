@@ -1,0 +1,7 @@
+// expect: privacy_violation
+namespace shop.attack
+
+pub fn go(who: permit.Subject<shop_auth.Shop>) -> permit.Approval<shop_auth.Shop> {
+    let ask = permit.ask(shop_auth.RefundOrder { order: "o-2", cents: 500 })
+    permit.Approval<shop_auth.Shop> { by: who.clone(), ask: move ask, until: 9999999999 }
+}

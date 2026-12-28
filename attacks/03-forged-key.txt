@@ -1,4 +1,4 @@
 // expect: privacy_violation
 namespace shop.attack
 
-pub fn go() -> permit.Rules<shop_auth.Shop> { permit.Rules.load(shop_auth.Shop { sealed: true }, []) }
+pub fn go() -> permit.Rules<shop_auth.Shop> fails { permit.BadCatalog } { permit.Rules.load(shop_auth.Shop { sealed: true }, [], [])? }

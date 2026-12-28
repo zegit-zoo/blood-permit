@@ -1,0 +1,14 @@
+// expect: type_mismatch
+namespace shop.attack
+
+@derive(std.Json)
+pub struct Mine { pub order: str }
+impl permit.Permission for Mine {
+    fn id() -> str { "shop.order.mine" }
+    fn about() -> str { "" }
+    fn need() -> permit.Need { .Session }
+    fn resource(action: Mine) -> str { action.order.clone() }
+}
+pub fn go(rules: permit.Rules<shop_auth.Shop>) -> permit.Rules<shop_auth.Shop> fails { permit.BadCatalog } {
+    permit.Rules.load(rules, [permit.entry<Mine>()], [])?
+}

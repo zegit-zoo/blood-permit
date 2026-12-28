@@ -1,0 +1,6 @@
+// expect: type_argument
+namespace shop.attack
+
+pub fn go() -> str fails { std.json.Bad } {
+    shop.refund(std.json.decode<permit.Grant<shop_auth.Shop, shop_auth.RefundOrder>>("{}")?)
+}

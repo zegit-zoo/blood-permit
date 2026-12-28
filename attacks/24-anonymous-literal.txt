@@ -1,4 +1,4 @@
 // expect: sealed_field_write
 namespace shop.attack
 
-pub fn go() -> str { shop.refund(.{ on: "o-2" }) }
+pub fn go() -> str { shop.refund(.{ action: shop_auth.RefundOrder { order: "o-2", cents: 500 } }) }
