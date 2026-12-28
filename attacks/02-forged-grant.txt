@@ -1,0 +1,4 @@
+// expect: privacy_violation
+namespace shop.attack
+
+pub fn go() -> str { shop.refund(permit.Grant<shop_auth.Shop, shop_auth.RefundOrder> { on: "o-2" }) }

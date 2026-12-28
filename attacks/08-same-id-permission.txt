@@ -1,0 +1,9 @@
+// expect: type_mismatch
+namespace shop.attack
+
+pub struct Fake {}
+impl permit.Permission for Fake {
+    fn id() -> str { "shop.order.read" }
+    fn presence() -> permit.Presence { .Session }
+}
+pub fn go() -> str needs { shop_auth.Authz } fails { permit.Denied } { shop.refund(shop_auth.authorize<Fake>("o-2")?) }

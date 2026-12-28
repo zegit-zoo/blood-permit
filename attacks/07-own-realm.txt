@@ -1,0 +1,9 @@
+// expect: type_mismatch
+namespace shop.attack
+
+pub struct Mine {}
+pub fn go() -> str fails { permit.Denied } {
+    let rules = permit.Rules.load(Mine {}, [permit.Rule { role: "x", permission: "shop.order.refund", resource: "*" }])
+    let who = permit.Subject.vouch(Mine {}, "x", "x", true)
+    shop.refund(rules.judge(who, "shop.order.refund", "o-2").grant<Mine, shop_auth.RefundOrder>("o-2")?)
+}

@@ -1,0 +1,10 @@
+// expect: extern_signature
+namespace shop.attack
+
+extern service Mem {
+    fn set(@ptr mut dst: [permit.Verdict<shop_auth.Shop>], c: i32, n: std.ffi.CSize) -> u64 = "memset";
+}
+pub fn go() -> u64 needs { shop_auth.Authz, Mem } {
+    let vs: Vec<permit.Verdict<shop_auth.Shop>> = [shop_auth.Authz.judge("shop.order.refund", "o-2")]
+    Mem.set(mut vs, 1, std.ffi.CSize.from_u64(1))
+}

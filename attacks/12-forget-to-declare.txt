@@ -1,0 +1,4 @@
+// expect: service_wiring
+namespace shop.attack
+
+pub fn go() -> str fails { permit.Denied } { shop.handle_refund("o-2")? }

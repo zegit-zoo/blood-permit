@@ -1,0 +1,87 @@
+/// Permissions as types. A sensitive function takes a `Grant<R, P>`: proof that permission `P` was
+/// granted in realm `R`. A realm is a project's own sealed key type, so only the package that
+/// declares the key can load rules or vouch for a person.
+namespace permit
+
+/// How a person must have shown they are present.
+@derive(Copy, Eq, Show)
+pub enum Presence {
+    Session
+    Touch
+}
+
+/// One permission. A project declares a type for each; a generator can write these from a catalog.
+pub trait Permission {
+    fn id() -> str
+    fn presence() -> Presence
+}
+
+/// `role` may use `permission` on `resource`; "*" means every resource.
+pub struct Rule {
+    pub role: str
+    pub permission: str
+    pub resource: str
+}
+
+/// The rules in force in realm `R`.
+pub struct Rules<R> { priv rules: Vec<Rule> }
+
+/// `key` shows that the caller is the realm's own package.
+pub fn Rules.load<R>(key: R, move rules: Vec<Rule>) -> Rules<R> { Rules<R> { rules: move rules } }
+
+/// A person the realm's own package vouches for.
+pub struct Subject<R> {
+    priv name: str
+    priv role: str
+    priv touched: bool
+}
+
+pub fn Subject.vouch<R>(key: R, name: str, role: str, touched: bool) -> Subject<R> {
+    Subject<R> { name: name.clone(), role: role.clone(), touched }
+}
+
+pub struct Denied {
+    pub permission: str
+    pub resource: str
+    pub needs_touch: bool
+}
+
+/// The answer to one question. A fake service layer cannot make one. `linear`: one answer gives at
+/// most one grant.
+pub linear struct Verdict<R> {
+    priv allowed: bool
+    priv touched: bool
+    priv permission: str
+    priv resource: str
+}
+
+pub fn Rules.judge<R>(r: Rules<R>, who: Subject<R>, permission: str, resource: str) -> Verdict<R> {
+    let allowed = false
+    for rule in r.rules {
+        if rule.role == who.role && rule.permission == permission && (rule.resource == "*" || rule.resource == resource) {
+            allowed = true
+        }
+    }
+    Verdict<R> { allowed, touched: who.touched, permission: permission.clone(), resource: resource.clone() }
+}
+
+/// Proof that `P` was granted on one resource. `linear`: it must be used exactly once.
+pub linear struct Grant<R, P> { priv on: str }
+
+/// Turns a yes into proof. The answer must be to this very question.
+pub fn Verdict.grant<R, P: Permission>(move v: Verdict<R>, resource: str) -> Grant<R, P> fails { Denied } {
+    let Verdict { allowed, touched, permission, resource: judged } = move v
+    if !allowed || permission != P.id() || judged != resource {
+        fail Denied { permission: P.id(), resource: resource.clone(), needs_touch: false }
+    }
+    if P.presence() == .Touch && !touched {
+        fail Denied { permission: P.id(), resource: resource.clone(), needs_touch: true }
+    }
+    Grant<R, P> { on: resource.clone() }
+}
+
+/// Uses up the grant and hands back its resource, so code cannot check one and change another.
+pub fn Grant.spend<R, P>(move g: Grant<R, P>) -> str {
+    let Grant { on } = move g
+    move on
+}

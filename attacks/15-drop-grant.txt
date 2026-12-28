@@ -1,0 +1,4 @@
+// expect: linear_not_consumed
+namespace shop.attack
+
+pub fn go() needs { shop_auth.Authz } fails { permit.Denied } { let _ = shop_auth.authorize<shop_auth.RefundOrder>("o-2")? }

@@ -1,0 +1,6 @@
+// expect: sealed_field_write
+namespace shop.attack
+
+pub fn go() { let .Some(who) = shop_auth.sign_in("bo-touched") else { return }
+    who.role = "manager"
+}

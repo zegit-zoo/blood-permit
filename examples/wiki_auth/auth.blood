@@ -1,0 +1,57 @@
+/// Auth package for the wiki examples.
+namespace wiki_auth
+
+pub struct Wiki { priv sealed: bool }
+
+pub struct ReadPage {}
+impl permit.Permission for ReadPage {
+    fn id() -> str { "wiki.page.read" }
+    fn presence() -> permit.Presence { .Session }
+}
+
+pub struct EditPage {}
+impl permit.Permission for EditPage {
+    fn id() -> str { "wiki.page.edit" }
+    fn presence() -> permit.Presence { .Session }
+}
+
+pub struct DeleteSpace {}
+impl permit.Permission for DeleteSpace {
+    fn id() -> str { "wiki.space.delete" }
+    fn presence() -> permit.Presence { .Touch }
+}
+
+pub struct RunBackup {}
+impl permit.Permission for RunBackup {
+    fn id() -> str { "wiki.backup.run" }
+    fn presence() -> permit.Presence { .Session }
+}
+
+pub service Authz {
+    fn judge(permission: str, resource: str) -> permit.Verdict<Wiki>
+}
+
+pub layer Authz.Live(rules: permit.Rules<Wiki>, who: permit.Subject<Wiki>): Authz {
+    fn judge(permission: str, resource: str) -> permit.Verdict<Wiki> { rules.judge(who, permission, resource) }
+}
+
+pub fn authorize<P: permit.Permission>(resource: str) -> permit.Grant<Wiki, P> needs { Authz } fails { permit.Denied } {
+    Authz.judge(P.id(), resource).grant<Wiki, P>(resource)?
+}
+
+pub fn rules() -> permit.Rules<Wiki> {
+    permit.Rules.load(Wiki { sealed: true }, [
+        permit.Rule { role: "reader", permission: "wiki.page.read", resource: "handbook" },
+        permit.Rule { role: "reader", permission: "wiki.page.read", resource: "lunch" },
+        permit.Rule { role: "editor", permission: "wiki.page.read", resource: "*" },
+        permit.Rule { role: "editor", permission: "wiki.page.edit", resource: "*" },
+        permit.Rule { role: "admin", permission: "wiki.space.delete", resource: "*" },
+        permit.Rule { role: "backup-job", permission: "wiki.backup.run", resource: "nightly" },
+    ])
+}
+
+/// Stand-in for real sign-in: the session names the role, and "+touch" means a fresh touch.
+pub fn sign_in(session: str) -> permit.Subject<Wiki> {
+    let role = session.strip_suffix("+touch") ?? session.clone()
+    permit.Subject.vouch(Wiki { sealed: true }, role, role, session.ends_with("+touch"))
+}
