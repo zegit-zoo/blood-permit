@@ -1,87 +1,138 @@
-/// Permissions as types. A sensitive function takes a `Grant<R, P>`: proof that permission `P` was
+/// Permissions as types. A sensitive function takes a `Grant<R, P>`: proof that the action `P` was
 /// granted in realm `R`. A realm is a project's own sealed key type, so only the package that
-/// declares the key can load rules or vouch for a person.
+/// declares the key can load a catalog, vouch for a person or answer a question.
 namespace permit
 
-/// How a person must have shown they are present.
+/// How much proof an action asks for, weakest first.
 @derive(Copy, Eq, Show)
-pub enum Presence {
+pub enum Need {
+    /// Being signed in.
     Session
-    Touch
+    /// A passkey used in the last `FRESH` seconds.
+    Passkey
+    /// The person signed this very action, and that signature has not been used before.
+    Approval
+    /// `Approval`, and a second person whose role allows the action signed it too.
+    TwoPeople
 }
 
-/// One permission. A project declares a type for each; a generator can write these from a catalog.
+/// How long a passkey stays fresh, and the longest an approval may live. In seconds.
+pub const FRESH: u64 = 300
+
+/// One permission. The value is the action itself, such as which order and how much.
 pub trait Permission {
     fn id() -> str
-    fn presence() -> Presence
+    fn about() -> str
+    fn need() -> Need
+    fn resource(action: Self) -> str
 }
 
-/// `role` may use `permission` on `resource`; "*" means every resource.
-pub struct Rule {
-    pub role: str
+/// The question "may this happen?", with the whole action in it.
+@derive(Eq, std.Json)
+pub struct Ask {
     pub permission: str
     pub resource: str
+    pub action: str
 }
 
-/// The rules in force in realm `R`.
-pub struct Rules<R> { priv rules: Vec<Rule> }
+pub fn ask<P: Permission + std.Json>(action: P) -> Ask {
+    Ask { permission: Permission.id<P>(), resource: action.resource(), action: std.json.encode(action) }
+}
 
-/// `key` shows that the caller is the realm's own package.
-pub fn Rules.load<R>(key: R, move rules: Vec<Rule>) -> Rules<R> { Rules<R> { rules: move rules } }
-
-/// A person the realm's own package vouches for.
+/// A person or program the realm's own package vouches for.
 pub struct Subject<R> {
     priv name: str
     priv role: str
-    priv touched: bool
+    priv passkey_at: Option<u64>
+    priv limits: Vec<Limit>
 }
 
-pub fn Subject.vouch<R>(key: R, name: str, role: str, touched: bool) -> Subject<R> {
-    Subject<R> { name: name.clone(), role: role.clone(), touched }
+pub fn Subject.vouch<R>(key: R, name: str, role: str, passkey_at: Option<u64>) -> Subject<R> {
+    Subject<R> { name: name.clone(), role: role.clone(), passkey_at, limits: [] }
+}
+
+/// Who this is, for messages and logs.
+pub fn Subject.name<R>(who: Subject<R>) -> str { who.name.clone() }
+
+/// Every limit on this subject. A token made for it must carry them all.
+pub fn Subject.limits<R>(who: Subject<R>) -> Vec<Limit> { who.limits.clone() }
+
+/// Takes rights away. It needs no key, because a limit can never add any.
+pub fn Subject.narrow<R>(move who: Subject<R>, move limit: Limit) -> Subject<R> {
+    let Subject { name, role, passkey_at, limits } = move who
+    limits.push(move limit)
+    Subject<R> { name: move name, role: move role, passkey_at, limits: move limits }
+}
+
+/// Only these permissions, only on this resource ("*" for every one), and only before `until`.
+@derive(Eq, std.Json)
+pub struct Limit {
+    pub permissions: Vec<str>
+    pub resource: str
+    pub until: u64
+}
+
+priv fn covers(pattern: str, resource: str) -> bool { pattern == "*" || pattern == resource }
+
+priv fn within(l: Limit, ask: Ask, now: u64) -> bool {
+    now < l.until && l.permissions.contains(ask.permission) && covers(l.resource, ask.resource)
 }
 
 pub struct Denied {
     pub permission: str
     pub resource: str
-    pub needs_touch: bool
+    /// What is still missing. `None` means no proof would help.
+    pub missing: Option<Need>
 }
 
 /// The answer to one question. A fake service layer cannot make one. `linear`: one answer gives at
 /// most one grant.
 pub linear struct Verdict<R> {
     priv allowed: bool
-    priv touched: bool
-    priv permission: str
-    priv resource: str
+    priv fresh: bool
+    priv approved: bool
+    priv seconded: bool
+    priv ask: Ask
 }
 
-pub fn Rules.judge<R>(r: Rules<R>, who: Subject<R>, permission: str, resource: str) -> Verdict<R> {
-    let allowed = false
-    for rule in r.rules {
-        if rule.role == who.role && rule.permission == permission && (rule.resource == "*" || rule.resource == resource) {
-            allowed = true
-        }
+/// `now` is in seconds. The caller passes each approval once; see `Approval.verify`.
+pub fn Rules.judge<R>(r: Rules<R>, key: R, who: Subject<R>, ask: Ask, now: u64, approvals: Vec<Approval<R>>) -> Verdict<R> {
+    let fresh = match who.passkey_at {
+        .Some(at) => at <= now && now - at < FRESH
+        .None => false
     }
-    Verdict<R> { allowed, touched: who.touched, permission: permission.clone(), resource: resource.clone() }
+    let approved = false
+    let seconded = false
+    for a in approvals {
+        if a.asker != who.name || a.ask != ask || now >= a.until || !role_allows(r, a.by, ask, now) { continue }
+        if a.by.name == who.name { approved = true } else { seconded = true }
+    }
+    Verdict<R> { allowed: role_allows(r, who, ask, now), fresh, approved, seconded, ask: ask.clone() }
 }
 
-/// Proof that `P` was granted on one resource. `linear`: it must be used exactly once.
-pub linear struct Grant<R, P> { priv on: str }
+/// Proof that this action was granted. `linear`: it must be used exactly once.
+pub linear struct Grant<R, P> { priv action: P }
 
 /// Turns a yes into proof. The answer must be to this very question.
-pub fn Verdict.grant<R, P: Permission>(move v: Verdict<R>, resource: str) -> Grant<R, P> fails { Denied } {
-    let Verdict { allowed, touched, permission, resource: judged } = move v
-    if !allowed || permission != P.id() || judged != resource {
-        fail Denied { permission: P.id(), resource: resource.clone(), needs_touch: false }
+pub fn Verdict.grant<R, P: Permission + std.Json>(move v: Verdict<R>, move action: P) -> Grant<R, P> fails { Denied } {
+    let Verdict { allowed, fresh, approved, seconded, ask: judged } = move v
+    if !allowed || judged != ask(action) {
+        fail Denied { permission: Permission.id<P>(), resource: action.resource(), missing: .None }
     }
-    if P.presence() == .Touch && !touched {
-        fail Denied { permission: P.id(), resource: resource.clone(), needs_touch: true }
+    let enough = match Permission.need<P>() {
+        .Session => true
+        .Passkey => fresh
+        .Approval => approved
+        .TwoPeople => approved && seconded
     }
-    Grant<R, P> { on: resource.clone() }
+    if !enough {
+        fail Denied { permission: Permission.id<P>(), resource: action.resource(), missing: .Some(Permission.need<P>()) }
+    }
+    Grant<R, P> { action: move action }
 }
 
-/// Uses up the grant and hands back its resource, so code cannot check one and change another.
-pub fn Grant.spend<R, P>(move g: Grant<R, P>) -> str {
-    let Grant { on } = move g
-    move on
+/// Uses up the grant and hands back the action, so code cannot check one and do another.
+pub fn Grant.spend<R, P>(move g: Grant<R, P>) -> P {
+    let Grant { action } = move g
+    move action
 }

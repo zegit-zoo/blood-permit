@@ -1,0 +1,62 @@
+namespace permit.request
+
+priv fn part(name: str, value: str) -> Part { Part { name: name.clone(), value: value.clone() } }
+
+priv fn key32(text: str) -> [u8; 32] fails { std.Malformed } {
+    let raw = std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard)?
+    let out: [u8; 32] = [0; 32]
+    for i in 0..32 { out[i] = raw[raw.len() - 32 + i] }
+    out
+}
+
+/// The signature and key are from RFC 9421, B.2.6 and B.1.4.
+test "the example in RFC 9421 checks out" {
+    let parts = [
+        part("date", "Tue, 20 Apr 2021 02:07:55 GMT"), part("@method", "POST"), part("@path", "/foo"),
+        part("@authority", "example.com"), part("content-type", "application/json"), part("content-length", "18"),
+    ]
+    let public = key32("MCowBQYDK2VwAyEAJrQLj5P/89iXES9+vFgrIy29clF9CC/oPPsw3c5D0bs=")?
+    let sig = std.enc.base64_decode_vec(std.bytes.of_str("wqcAqbmYJ2ji2glfAMaRy4gruYYnx2nEFN2HN6jrnDnQCK1u02Gb04v9EDgwUPiu4A0w6vuQv5lIp5WPpBKRCw=="), .Standard)?
+    let text = base(parts, Params { created: 1618884473, key_id: "test-key-ed25519", nonce: .None })?
+    assert std.crypto.ed25519_verify_bytes(public, std.bytes.of_str(text), sig) == .Valid
+}
+
+priv fn full() -> Vec<Part> {
+    [part("@method", "GET"), part("@authority", "a.example"), part("@path", "/"), part("@query", "?"), part("content-digest", digest([]))]
+}
+
+priv fn outcome(parts: Vec<Part>, params: Params, now: u64) -> str {
+    let seed: [u8; 32] = [7; 32]
+    try {
+        let sig = std.crypto.ed25519_sign_bytes(seed, std.bytes.of_str(base(parts, params)?))
+        verify(parts, params, sig, std.crypto.ed25519_public(seed), now)?
+        "ok"
+    } catch {
+        Refused.Uncovered => "uncovered"
+        Refused.Malformed => "malformed"
+        Refused.Stale => "stale"
+        Refused.BadSignature => "bad signature"
+    }
+}
+
+test "a request must be whole, plain and recent" {
+    let p = Params { created: 1000, key_id: "k", nonce: .Some("n") }
+    assert outcome(full(), p, 1000) == "ok"
+    assert outcome(full(), p, 1060) == "ok"
+    assert outcome(full(), p, 1061) == "stale"
+    assert outcome(full(), p, 995) == "ok"
+    assert outcome(full(), p, 994) == "stale"
+    assert outcome(full(), Params { created: 1000, key_id: "k", nonce: .None }, 1000) == "uncovered"
+    assert outcome(full(), Params { created: 1000, key_id: "k\"", nonce: .Some("n") }, 1000) == "malformed"
+    for i in 0..5 {
+        let parts = full()
+        let _ = parts.remove(i)?
+        assert outcome(parts, p, 1000) == "uncovered"
+    }
+    let twice = full()
+    twice.push(part("@path", "/admin"))
+    assert outcome(twice, p, 1000) == "malformed"
+    let split = full()
+    split.push(part("x", "1\n\"@path\": /admin"))
+    assert outcome(split, p, 1000) == "malformed"
+}

@@ -1,0 +1,8 @@
+// expect: compiles
+namespace shop.attack
+
+pub fn go() -> str needs { shop_auth.Authz } fails { permit.Denied } {
+    let a = shop.cancel(shop_auth.authorize(shop_auth.CancelOrder { order: "o-1" })?)
+    let b = shop.cancel(shop_auth.authorize(shop_auth.CancelOrder { order: "o-2" })?)
+    "$a $b"
+}

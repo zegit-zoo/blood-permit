@@ -1,0 +1,42 @@
+namespace permit.token
+
+priv fn limit(permission: str, until: u64) -> permit.Limit { permit.Limit { permissions: [permission.clone()], resource: "*", until } }
+
+test "a token that was edited is refused" {
+    let root: [u8; 32] = [1; 32]
+    let other: [u8; 32] = [2; 32]
+    let t = narrow(mint(root, "ada", limit("read", 10))?, limit("read", 5))
+    assert check(root, t)?.len() == 2
+    assert (try check(other, t)).is_err()
+
+    let shorter = t.clone()
+    let _ = shorter.limits.pop()?
+    assert (try check(root, shorter)).is_err()
+
+    let later = t.clone()
+    later.limits[1].until = 99
+    assert (try check(root, later)).is_err()
+
+    let renamed = t.clone()
+    renamed.id = "cleo"
+    assert (try check(root, renamed)).is_err()
+
+    let bare = t.clone()
+    bare.limits.clear()
+    assert (try check(root, bare)).is_err()
+
+    assert (try check(root, Token { id: "ada", limits: [], tag: mix(root, "ada") })).is_err()
+
+    let cut = t.clone()
+    cut.tag.clear()
+    assert (try check(root, cut)).is_err()
+}
+
+test "a short root secret and an endless chain are refused" {
+    let short: [u8; 8] = [1; 8]
+    assert (try mint(short, "ada", limit("read", 10))).is_err()
+    let root: [u8; 32] = [1; 32]
+    let t = mint(root, "ada", limit("read", 10))?
+    for _ in 0..MOST { t = narrow(move t, limit("read", 10)) }
+    assert (try check(root, t)).is_err()
+}

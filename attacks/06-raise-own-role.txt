@@ -1,6 +1,6 @@
 // expect: sealed_field_write
 namespace shop.attack
 
-pub fn go() { let .Some(who) = shop_auth.sign_in("bo-touched") else { return }
+pub fn go() needs { std.sys.Clock } { let .Some(who) = shop_auth.sign_in("bo") else { return }
     who.role = "manager"
 }

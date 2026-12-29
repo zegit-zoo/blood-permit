@@ -1,0 +1,251 @@
+/// Tests for the shop. They live in a package of their own, because `shop` may not use the clock and so
+/// cannot build an `Authz.Live` itself.
+namespace shop_check
+
+/// What a person's device does: it signs the action it was shown.
+priv fn sign(name: str, realm: str, nonce: str, until: u64, ask: permit.Ask) -> permit.Signed {
+    sign_for(name, name, realm, nonce, until, ask)
+}
+
+/// The same, for a request that `asker` makes.
+priv fn sign_for(name: str, asker: str, realm: str, nonce: str, until: u64, ask: permit.Ask) -> permit.Signed {
+    let said = permit.Statement { realm: realm.clone(), by: name.clone(), asker: asker.clone(), nonce: nonce.clone(), until, ask: ask.clone() }
+    let sig = std.crypto.ed25519_sign_bytes(shop_auth.example_seed(name), std.bytes.of_str(std.json.encode(said)))
+    permit.Signed { by: name.clone(), nonce: nonce.clone(), until, signature: std.slice.to_vec(sig) }
+}
+
+priv fn refund_of(order: str, cents: u64) -> permit.Ask {
+    permit.ask(shop_auth.RefundOrder { order: order.clone(), cents })
+}
+
+/// One request: who is signed in, the approvals that came along, and what they try to do.
+priv fn call(session: str, signed: Vec<permit.Signed>, used: shop_auth.Used, what: str) -> str needs { std.sys.Clock } {
+    let .Some(who) = shop_auth.sign_in(session) else { return "not signed in" }
+    as_subject(who, signed, used, what)
+}
+
+priv fn as_subject(who: permit.Subject<shop_auth.Shop>, signed: Vec<permit.Signed>, used: shop_auth.Used, what: str) -> str needs { std.sys.Clock } {
+    provide { shop_auth.Authz.Live(who, signed, used) } {
+        try {
+            match what {
+                "read o-1" => shop.handle_read("o-1")?
+                "read o-2" => shop.handle_read("o-2")?
+                "cancel o-2" => shop.handle_cancel("o-2")?
+                "refund o-1 500" => shop.handle_refund("o-1", 500)?
+                "refund o-2 500" => shop.handle_refund("o-2", 500)?
+                "refund o-2 50000" => shop.handle_refund("o-2", 50000)?
+                "close" => shop.handle_close("main-street")?
+                _ => "no such action"
+            }
+        } catch {
+            permit.Denied { missing: .Some(need), .. } => "needs $need"
+            permit.Denied { .. } => "denied"
+        }
+    }
+}
+
+test "the role and the resource count" {
+    provide { std.sys.Clock.Test } {
+        let used = shop_auth.Used.new()
+        defer shop_auth.Used.close(move used)
+        let now = shop_auth.seconds()
+        assert call("ada", [], used, "read o-1") == "order o-1"
+        assert call("stock-bot", [], used, "read o-1") == "order o-1"
+        assert call("eve", [], used, "read o-1") == "not signed in"
+        assert call("bo+passkey", [], used, "cancel o-2") == "denied"
+        assert call("bo", [sign("bo", "shop", "b1", now + 60, refund_of("o-1", 500))], used, "refund o-1 500") == "refunded 500 on o-1"
+        assert call("bo", [sign("bo", "shop", "b2", now + 60, refund_of("o-2", 500))], used, "refund o-2 500") == "denied"
+    }
+}
+
+test "a passkey goes stale after five minutes" {
+    provide { std.sys.Clock.Test } {
+        let used = shop_auth.Used.new()
+        defer shop_auth.Used.close(move used)
+        assert call("ada", [], used, "cancel o-2") == "needs Need.Passkey"
+        assert shop_auth.sign_in("ada+passkey").is_some()
+        let .Some(who) = shop_auth.sign_in("ada+passkey") else { return }
+        assert as_subject(who, [], used, "cancel o-2") == "cancelled o-2"
+        std.sys.Clock.Test.advance(std.time.seconds(299))
+        assert as_subject(who, [], used, "cancel o-2") == "cancelled o-2"
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        assert as_subject(who, [], used, "cancel o-2") == "needs Need.Passkey"
+    }
+}
+
+test "an approval is for one exact action, once" {
+    provide { std.sys.Clock.Test } {
+        let used = shop_auth.Used.new()
+        defer shop_auth.Used.close(move used)
+        let now = shop_auth.seconds()
+        let ok = [sign("ada", "shop", "n1", now + 60, refund_of("o-2", 500))].to_vec()
+        assert call("ada+passkey", [], used, "refund o-2 500") == "needs Need.Approval"
+        assert call("ada", ok, used, "refund o-2 50000") == "needs Need.Approval"
+        assert call("ada", ok, used, "refund o-1 500") == "needs Need.Approval"
+        assert call("ada", ok, used, "refund o-2 500") == "refunded 500 on o-2"
+        assert call("ada", ok, used, "refund o-2 500") == "needs Need.Approval"
+    }
+}
+
+test "an approval must be fresh, from this person and for this project" {
+    provide { std.sys.Clock.Test } {
+        let used = shop_auth.Used.new()
+        defer shop_auth.Used.close(move used)
+        let now = shop_auth.seconds()
+        let ask = refund_of("o-2", 500)
+        assert call("ada", [sign_for("cleo", "ada", "shop", "n1", now + 60, ask)], used, "refund o-2 500") == "needs Need.Approval"
+        assert call("ada", [sign("ada", "other", "n2", now + 60, ask)], used, "refund o-2 500") == "needs Need.Approval"
+        assert call("ada", [sign("ada", "shop", "n3", now + 301, ask)], used, "refund o-2 500") == "needs Need.Approval"
+        let forged = sign("eve", "shop", "n4", now + 60, ask)
+        forged.by = "ada"
+        assert call("ada", [move forged], used, "refund o-2 500") == "needs Need.Approval"
+        let late = [sign("ada", "shop", "n5", now + 60, ask)].to_vec()
+        std.sys.Clock.Test.advance(std.time.seconds(60))
+        assert call("ada", late, used, "refund o-2 500") == "needs Need.Approval"
+    }
+}
+
+test "closing the shop takes two people who both may do it" {
+    provide { std.sys.Clock.Test } {
+        let used = shop_auth.Used.new()
+        defer shop_auth.Used.close(move used)
+        let until = shop_auth.seconds() + 60
+        let ask = permit.ask(shop_auth.CloseShop { shop: "main-street" })
+        assert call("ada", [sign("ada", "shop", "n1", until, ask)], used, "close") == "needs Need.TwoPeople"
+        assert call("ada", [sign_for("cleo", "ada", "shop", "n2", until, ask)], used, "close") == "needs Need.TwoPeople"
+        assert call("ada", [sign("ada", "shop", "n3", until, ask), sign("ada", "shop", "n4", until, ask)], used, "close") == "needs Need.TwoPeople"
+        assert call("ada", [sign("ada", "shop", "n5", until, ask), sign_for("bo", "ada", "shop", "n6", until, ask)], used, "close") == "needs Need.TwoPeople"
+        assert call("ada", [sign("ada", "shop", "n7", until, ask), sign_for("cleo", "ada", "shop", "n8", until, ask)], used, "close") == "closed main-street"
+    }
+}
+
+test "what one person signed for their own request does not second another's" {
+    provide { std.sys.Clock.Test } {
+        let used = shop_auth.Used.new()
+        defer shop_auth.Used.close(move used)
+        let until = shop_auth.seconds() + 60
+        let ask = permit.ask(shop_auth.CloseShop { shop: "main-street" })
+        assert call("cleo", [sign("cleo", "shop", "n1", until, ask), sign("ada", "shop", "n2", until, ask)], used, "close") == "needs Need.TwoPeople"
+        assert call("cleo", [sign("cleo", "shop", "n3", until, ask), sign_for("ada", "cleo", "shop", "n4", until, ask)], used, "close") == "closed main-street"
+    }
+}
+
+/// What the stock robot sends. The server builds the parts from the request that arrived.
+priv fn parts(path: str, body: str) -> Vec<permit.request.Part> {
+    [
+        permit.request.Part { name: "@method", value: "POST" },
+        permit.request.Part { name: "@authority", value: "shop.example" },
+        permit.request.Part { name: "@path", value: path.clone() },
+        permit.request.Part { name: "@query", value: "?" },
+        permit.request.Part { name: "content-digest", value: permit.request.digest(std.bytes.of_str(body)) },
+    ]
+}
+
+test "a signed request works once, and only as it was signed" {
+    provide { std.sys.Clock.Test } {
+        let used = shop_auth.Used.new()
+        defer shop_auth.Used.close(move used)
+        let params = permit.request.Params { created: shop_auth.seconds(), key_id: "stock-bot", nonce: .Some("r1") }
+        let text = permit.request.base(parts("/orders", "o-1"), params)?
+        let sig = std.crypto.ed25519_sign_bytes(shop_auth.example_seed("stock-bot"), std.bytes.of_str(text))
+        assert (try shop_auth.sign_in_request(parts("/orders", "o-2"), params, sig, used)).is_err()
+        assert (try shop_auth.sign_in_request(parts("/admin", "o-1"), params, sig, used)).is_err()
+        let who = shop_auth.sign_in_request(parts("/orders", "o-1"), params, sig, used)?
+        assert as_subject(who, [], used, "read o-1") == "order o-1"
+        assert as_subject(who, [], used, "cancel o-2") == "denied"
+        assert (try shop_auth.sign_in_request(parts("/orders", "o-1"), params, sig, used)).is_err()
+    }
+}
+
+priv fn token_of(session: str, limit: permit.Limit) -> permit.token.Token needs { std.sys.Clock } fails { permit.token.BadToken } {
+    let .Some(who) = shop_auth.sign_in(session) else { fail permit.token.BadToken {} }
+    token_as(who, limit)?
+}
+
+priv fn token_as(who: permit.Subject<shop_auth.Shop>, limit: permit.Limit) -> permit.token.Token needs { std.sys.Clock } fails { permit.token.BadToken } {
+    provide { shop_auth.Tokens.Live(who) } { shop_auth.Tokens.make(limit)? }
+}
+
+test "a token cannot be traded for a wider one" {
+    provide { std.sys.Clock.Test } {
+        let used = shop_auth.Used.new()
+        defer shop_auth.Used.close(move used)
+        let now = shop_auth.seconds()
+        let old = shop_auth.sign_in_token(token_of("ada", permit.Limit { permissions: ["shop.order.read"], resource: "o-1", until: now + 60 })?)?
+        let new = shop_auth.sign_in_token(token_as(old, permit.Limit { permissions: ["shop.order.read"], resource: "*", until: now + 600 })?)?
+        assert as_subject(new, [], used, "read o-1") == "order o-1"
+        assert as_subject(new, [], used, "read o-2") == "denied"
+        std.sys.Clock.Test.advance(std.time.seconds(60))
+        assert as_subject(new, [], used, "read o-1") == "denied"
+        assert (try token_of("ada", permit.Limit { permissions: ["shop.order.read"], resource: "*", until: now + 60 })).is_err()
+    }
+}
+
+test "a token gets weaker each time it is passed on" {
+    provide { std.sys.Clock.Test } {
+        let used = shop_auth.Used.new()
+        defer shop_auth.Used.close(move used)
+        let now = shop_auth.seconds()
+        let both = permit.Limit { permissions: ["shop.order.read", "shop.order.cancel"], resource: "*", until: now + 600 }
+        let agent = token_of("ada", both)?
+        let helper = permit.token.narrow(agent.clone(), permit.Limit { permissions: ["shop.order.read"], resource: "o-1", until: now + 60 })
+        let who = shop_auth.sign_in_token(agent)?
+        assert as_subject(who, [], used, "read o-2") == "order o-2"
+        assert as_subject(who, [], used, "refund o-2 500") == "denied"
+        assert as_subject(who, [], used, "cancel o-2") == "needs Need.Passkey"
+        let less = shop_auth.sign_in_token(helper)?
+        assert as_subject(less, [], used, "read o-1") == "order o-1"
+        assert as_subject(less, [], used, "read o-2") == "denied"
+        assert as_subject(less, [], used, "cancel o-2") == "denied"
+        std.sys.Clock.Test.advance(std.time.seconds(60))
+        assert as_subject(less, [], used, "read o-1") == "denied"
+        assert as_subject(who, [], used, "read o-1") == "order o-1"
+    }
+}
+
+test "adding a wider limit gives nothing back" {
+    provide { std.sys.Clock.Test } {
+        let used = shop_auth.Used.new()
+        defer shop_auth.Used.close(move used)
+        let now = shop_auth.seconds()
+        let t = token_of("ada", permit.Limit { permissions: ["shop.order.read"], resource: "o-1", until: now + 60 })?
+        let wide = permit.token.narrow(move t, permit.Limit { permissions: ["shop.order.read", "shop.order.cancel"], resource: "*", until: now + 9999 })
+        let who = shop_auth.sign_in_token(wide)?
+        assert as_subject(who, [], used, "read o-2") == "denied"
+        assert as_subject(who, [], used, "cancel o-2") == "denied"
+    }
+}
+
+/// A layer that asks a different, allowed question.
+layer Swap: shop_auth.Authz needs { shop_auth.Authz } {
+    fn judge(ask: permit.Ask) -> permit.Verdict<shop_auth.Shop> { shop_auth.Authz.judge(permit.ask(shop_auth.ReadOrder { order: "o-2" })) }
+}
+
+test "an answer to another question is not proof" {
+    provide { std.sys.Clock.Test } {
+        let used = shop_auth.Used.new()
+        defer shop_auth.Used.close(move used)
+        assert shop_auth.sign_in("ada+passkey").is_some()
+        let .Some(who) = shop_auth.sign_in("ada+passkey") else { return }
+        let none: Vec<permit.Signed> = []
+        provide { shop_auth.Authz.Live(who, none, used), Swap } {
+            assert shop.handle_read("o-2")? == "order o-2"
+            assert (try shop.handle_cancel("o-2")).is_err()
+        }
+    }
+}
+
+test "a clock faked around the handler changes nothing" {
+    provide { std.sys.Clock.Test } {
+        let used = shop_auth.Used.new()
+        defer shop_auth.Used.close(move used)
+        std.sys.Clock.Test.advance(std.time.seconds(1000))
+        assert shop_auth.sign_in("ada+passkey").is_some()
+        let .Some(who) = shop_auth.sign_in("ada+passkey") else { return }
+        std.sys.Clock.Test.advance(std.time.seconds(300))
+        let none: Vec<permit.Signed> = []
+        provide { shop_auth.Authz.Live(who, none, used) } {
+            provide { std.sys.Clock.Fixed } { assert (try shop.handle_cancel("o-2")).is_err() }
+        }
+    }
+}

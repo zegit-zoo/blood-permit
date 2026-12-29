@@ -3,5 +3,7 @@ namespace shop.attack
 
 impl permit.Permission for shop_auth.RefundOrder {
     fn id() -> str { "shop.order.read" }
-    fn presence() -> permit.Presence { .Session }
+    fn about() -> str { "" }
+    fn need() -> permit.Need { .Session }
+    fn resource(action: shop_auth.RefundOrder) -> str { action.order.clone() }
 }

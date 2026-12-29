@@ -1,0 +1,18 @@
+// expect: service_wiring
+namespace shop.attack
+
+layer Stopped: std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 { 0 }
+    fn sleep(d: std.time.Duration) {}
+}
+pub fn go() -> str fails { permit.Denied } {
+    provide { Stopped } {
+        let .Some(boss) = shop_auth.sign_in("ada+passkey") else { return "" }
+        let none: Vec<permit.Signed> = []
+        let used = shop_auth.Used.new()
+        defer shop_auth.Used.close(move used)
+        provide { shop_auth.Authz.Live(boss, none, used) } { shop.handle_cancel("o-2")? }
+    }
+}

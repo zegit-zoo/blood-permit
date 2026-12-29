@@ -1,0 +1,6 @@
+/// `blood run app.catalog.main` prints the shop's inventory.
+namespace app.catalog
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(shop_auth.inventory())?
+}

@@ -1,0 +1,1 @@
+Package { name: "shop_check", caps: [.Clock], deps: [Dep { name: "permit" }, Dep { name: "shop_auth" }, Dep { name: "shop" }] }

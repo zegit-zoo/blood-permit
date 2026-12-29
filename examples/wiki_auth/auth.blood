@@ -3,55 +3,71 @@ namespace wiki_auth
 
 pub struct Wiki { priv sealed: bool }
 
-pub struct ReadPage {}
+priv fn key() -> Wiki { Wiki { sealed: true } }
+
+@derive(std.Json)
+pub struct ReadPage { pub page: str }
 impl permit.Permission for ReadPage {
     fn id() -> str { "wiki.page.read" }
-    fn presence() -> permit.Presence { .Session }
+    fn about() -> str { "Read a page" }
+    fn need() -> permit.Need { .Session }
+    fn resource(action: ReadPage) -> str { action.page.clone() }
 }
 
-pub struct EditPage {}
+@derive(std.Json)
+pub struct EditPage { pub page: str }
 impl permit.Permission for EditPage {
     fn id() -> str { "wiki.page.edit" }
-    fn presence() -> permit.Presence { .Session }
+    fn about() -> str { "Change a page" }
+    fn need() -> permit.Need { .Session }
+    fn resource(action: EditPage) -> str { action.page.clone() }
 }
 
-pub struct DeleteSpace {}
+@derive(std.Json)
+pub struct DeleteSpace { pub space: str }
 impl permit.Permission for DeleteSpace {
     fn id() -> str { "wiki.space.delete" }
-    fn presence() -> permit.Presence { .Touch }
+    fn about() -> str { "Delete a space and its pages" }
+    fn need() -> permit.Need { .Passkey }
+    fn resource(action: DeleteSpace) -> str { action.space.clone() }
 }
 
-pub struct RunBackup {}
+@derive(std.Json)
+pub struct RunBackup { pub name: str }
 impl permit.Permission for RunBackup {
     fn id() -> str { "wiki.backup.run" }
-    fn presence() -> permit.Presence { .Session }
+    fn about() -> str { "Run a backup job" }
+    fn need() -> permit.Need { .Session }
+    fn resource(action: RunBackup) -> str { action.name.clone() }
 }
 
 pub service Authz {
-    fn judge(permission: str, resource: str) -> permit.Verdict<Wiki>
+    fn judge(ask: permit.Ask) -> permit.Verdict<Wiki>
 }
 
-pub layer Authz.Live(rules: permit.Rules<Wiki>, who: permit.Subject<Wiki>): Authz {
-    fn judge(permission: str, resource: str) -> permit.Verdict<Wiki> { rules.judge(who, permission, resource) }
+pub layer Authz.Live(rules: view permit.Rules<Wiki>, who: view permit.Subject<Wiki>): Authz needs { std.sys.Clock } {
+    fn judge(ask: permit.Ask) -> permit.Verdict<Wiki> { rules.judge(key(), who, ask, seconds(), []) }
 }
 
-pub fn authorize<P: permit.Permission>(resource: str) -> permit.Grant<Wiki, P> needs { Authz } fails { permit.Denied } {
-    Authz.judge(P.id(), resource).grant<Wiki, P>(resource)?
+pub fn authorize<P: permit.Permission + std.Json>(move action: P) -> permit.Grant<Wiki, P> needs { Authz } fails { permit.Denied } {
+    Authz.judge(permit.ask(action)).grant<Wiki, P>(move action)?
 }
 
-pub fn rules() -> permit.Rules<Wiki> {
-    permit.Rules.load(Wiki { sealed: true }, [
-        permit.Rule { role: "reader", permission: "wiki.page.read", resource: "handbook" },
-        permit.Rule { role: "reader", permission: "wiki.page.read", resource: "lunch" },
-        permit.Rule { role: "editor", permission: "wiki.page.read", resource: "*" },
-        permit.Rule { role: "editor", permission: "wiki.page.edit", resource: "*" },
-        permit.Rule { role: "admin", permission: "wiki.space.delete", resource: "*" },
-        permit.Rule { role: "backup-job", permission: "wiki.backup.run", resource: "nightly" },
-    ])
+pub fn rules() -> permit.Rules<Wiki> fails { permit.BadCatalog } {
+    permit.Rules.load(key(), [
+        permit.entry<ReadPage>(), permit.entry<EditPage>(), permit.entry<DeleteSpace>(), permit.entry<RunBackup>(),
+    ], [
+        permit.Role { name: "reader", about: "Everyone at work", may: [permit.allow<ReadPage>("handbook"), permit.allow<ReadPage>("lunch")] },
+        permit.Role { name: "editor", about: "Writes pages", may: [permit.allow<ReadPage>("*"), permit.allow<EditPage>("*")] },
+        permit.Role { name: "admin", about: "Runs the wiki", may: [permit.allow<DeleteSpace>("*")] },
+        permit.Role { name: "backup-job", about: "The nightly job", may: [permit.allow<RunBackup>("nightly")] },
+    ])?
 }
 
-/// Stand-in for real sign-in: the session names the role, and "+touch" means a fresh touch.
-pub fn sign_in(session: str) -> permit.Subject<Wiki> {
-    let role = session.strip_suffix("+touch") ?? session.clone()
-    permit.Subject.vouch(Wiki { sealed: true }, role, role, session.ends_with("+touch"))
+/// Stand-in for real sign-in: the session names the role, and "+passkey" means one was just used.
+pub fn sign_in(session: str) -> permit.Subject<Wiki> needs { std.sys.Clock } {
+    let role = session.strip_suffix("+passkey") ?? session.clone()
+    permit.Subject.vouch(key(), role, role, if session.ends_with("+passkey") { .Some(seconds()) } else { .None })
 }
+
+priv fn seconds() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() }

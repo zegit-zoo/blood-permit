@@ -2,7 +2,7 @@
 namespace shop.attack
 
 pub fn go() -> str needs { shop_auth.Authz } fails { permit.Denied } {
-    let g = shop_auth.authorize<shop_auth.RefundOrder>("o-2")?
+    let g = shop_auth.authorize(shop_auth.RefundOrder { order: "o-2", cents: 500 })?
     let a = shop.refund(move g)
     let b = shop.refund(move g)
     "$a $b"

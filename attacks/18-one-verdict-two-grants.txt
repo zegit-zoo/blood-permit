@@ -2,8 +2,9 @@
 namespace shop.attack
 
 pub fn go() -> str needs { shop_auth.Authz } fails { permit.Denied } {
-    let v = shop_auth.Authz.judge("shop.order.refund", "o-2")
-    let a = shop.refund(v.grant<shop_auth.Shop, shop_auth.RefundOrder>("o-2")?)
-    let b = shop.refund(v.grant<shop_auth.Shop, shop_auth.RefundOrder>("o-2")?)
+    let action = shop_auth.RefundOrder { order: "o-2", cents: 500 }
+    let v = shop_auth.Authz.judge(permit.ask(action))
+    let a = shop.refund(v.grant<shop_auth.Shop, shop_auth.RefundOrder>(action.clone())?)
+    let b = shop.refund(v.grant<shop_auth.Shop, shop_auth.RefundOrder>(action.clone())?)
     "$a $b"
 }

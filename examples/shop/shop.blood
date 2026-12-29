@@ -1,42 +1,41 @@
-/// The example project's handlers.
+/// The example project's handlers. None of these functions can be called without proof.
 namespace shop
 
-/// The sensitive operation: it cannot be called without proof.
+pub fn read(move g: permit.Grant<shop_auth.Shop, shop_auth.ReadOrder>) -> str {
+    let action = permit.Grant.spend(move g)
+    "order ${action.order}"
+}
+
+/// Asks for a passkey used in the last five minutes.
+pub fn cancel(move g: permit.Grant<shop_auth.Shop, shop_auth.CancelOrder>) -> str {
+    let action = permit.Grant.spend(move g)
+    "cancelled ${action.order}"
+}
+
+/// Asks for a signature on this order and this amount. Both come out of the proof.
 pub fn refund(move g: permit.Grant<shop_auth.Shop, shop_auth.RefundOrder>) -> str {
-    let order = permit.Grant.spend(move g)
-    "refunded $order"
+    let action = permit.Grant.spend(move g)
+    "refunded ${action.cents} on ${action.order}"
 }
 
-pub fn handle_refund(order: str) -> str needs { shop_auth.Authz } fails { permit.Denied } {
-    refund(shop_auth.authorize<shop_auth.RefundOrder>(order)?)
+/// Asks for two people.
+pub fn close(move g: permit.Grant<shop_auth.Shop, shop_auth.CloseShop>) -> str {
+    let action = permit.Grant.spend(move g)
+    "closed ${action.shop}"
 }
 
-priv fn as_person(session: str, order: str) -> str {
-    let .Some(who) = shop_auth.sign_in(session) else { return "not signed in" }
-    provide { shop_auth.Authz.Live(shop_auth.rules(), who) } {
-        try { handle_refund(order)? } catch {
-            permit.Denied { needs_touch, .. } => if needs_touch { "needs touch" } else { "denied" }
-        }
-    }
+pub fn handle_read(order: str) -> str needs { shop_auth.Authz } fails { permit.Denied } {
+    read(shop_auth.authorize(shop_auth.ReadOrder { order: order.clone() })?)
 }
 
-test "role, resource and touch all count" {
-    assert as_person("ada-touched", "o-2") == "refunded o-2"
-    assert as_person("ada", "o-2") == "needs touch"
-    assert as_person("bo-touched", "o-1") == "refunded o-1"
-    assert as_person("bo-touched", "o-2") == "denied"
-    assert as_person("eve", "o-1") == "not signed in"
+pub fn handle_cancel(order: str) -> str needs { shop_auth.Authz } fails { permit.Denied } {
+    cancel(shop_auth.authorize(shop_auth.CancelOrder { order: order.clone() })?)
 }
 
-/// A layer that answers a different, allowed question gets a no.
-layer Swap(rules: permit.Rules<shop_auth.Shop>, who: permit.Subject<shop_auth.Shop>): shop_auth.Authz {
-    fn judge(permission: str, resource: str) -> permit.Verdict<shop_auth.Shop> { rules.judge(who, "shop.order.read", resource) }
+pub fn handle_refund(order: str, cents: u64) -> str needs { shop_auth.Authz } fails { permit.Denied } {
+    refund(shop_auth.authorize(shop_auth.RefundOrder { order: order.clone(), cents })?)
 }
 
-test "an answer to another question is not proof" {
-    assert shop_auth.sign_in("bo-touched").is_some()
-    let .Some(who) = shop_auth.sign_in("bo-touched") else { return }
-    provide { Swap(shop_auth.rules(), who) } {
-        assert (try handle_refund("o-2")).is_err()
-    }
+pub fn handle_close(name: str) -> str needs { shop_auth.Authz } fails { permit.Denied } {
+    close(shop_auth.authorize(shop_auth.CloseShop { shop: name.clone() })?)
 }

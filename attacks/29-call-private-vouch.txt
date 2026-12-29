@@ -1,0 +1,4 @@
+// expect: unbound_name
+namespace shop.attack
+
+pub fn go() -> permit.Subject<shop_auth.Shop> { permit.Subject.vouch(shop_auth.key(), "x", "manager", .None) }

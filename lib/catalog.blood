@@ -1,0 +1,99 @@
+/// The catalog: every permission and role of a project in one place, checked when it loads.
+namespace permit
+
+pub struct Entry {
+    pub id: str
+    pub about: str
+    pub need: Need
+}
+
+/// Lists a permission in the catalog, straight from its type.
+pub fn entry<P: Permission>() -> Entry { Entry { id: Permission.id<P>(), about: Permission.about<P>(), need: Permission.need<P>() } }
+
+pub struct Allow {
+    pub permission: str
+    pub resource: str
+}
+
+/// Lets a role use `P` on `resource`; "*" means every resource.
+pub fn allow<P: Permission>(resource: str) -> Allow { Allow { permission: Permission.id<P>(), resource: resource.clone() } }
+
+pub struct Role {
+    pub name: str
+    pub about: str
+    pub may: Vec<Allow>
+}
+
+@derive(Eq, Show)
+pub struct BadCatalog { pub why: str }
+
+/// A checked catalog, in force in realm `R`.
+pub struct Rules<R> {
+    priv entries: Vec<Entry>
+    priv roles: Vec<Role>
+}
+
+/// `key` shows that the caller is the realm's own package.
+pub fn Rules.load<R>(key: R, move entries: Vec<Entry>, move roles: Vec<Role>) -> Rules<R> fails { BadCatalog } {
+    let ids: Set<str> = Set.new()
+    for e in entries {
+        if e.about.is_empty() { fail BadCatalog { why: "${e.id} has no description" } }
+        if !ids.insert(e.id.clone()) { fail BadCatalog { why: "${e.id} is listed twice" } }
+    }
+    let names: Set<str> = Set.new()
+    let used: Set<str> = Set.new()
+    for role in roles {
+        if !names.insert(role.name.clone()) { fail BadCatalog { why: "role ${role.name} is listed twice" } }
+        for a in role.may {
+            if !ids.contains(a.permission) {
+                fail BadCatalog { why: "role ${role.name} uses ${a.permission}, which is not in the catalog" }
+            }
+            let _ = used.insert(a.permission.clone())
+        }
+    }
+    for e in entries {
+        if !used.contains(e.id) { fail BadCatalog { why: "no role may use ${e.id}" } }
+    }
+    Rules<R> { entries: move entries, roles: move roles }
+}
+
+/// No permissions at all.
+pub fn Rules.empty<R>(key: R) -> Rules<R> { Rules<R> { entries: [], roles: [] } }
+
+priv fn role_allows<R>(r: Rules<R>, who: Subject<R>, ask: Ask, now: u64) -> bool {
+    for limit in who.limits {
+        if !within(limit, ask, now) { return false }
+    }
+    for role in r.roles {
+        if role.name != who.role { continue }
+        for a in role.may {
+            if a.permission == ask.permission && covers(a.resource, ask.resource) { return true }
+        }
+    }
+    false
+}
+
+/// The inventory as Markdown: what exists, what proof it needs and who may do it.
+pub fn Rules.inventory<R>(r: Rules<R>, title: str) -> str {
+    let out = "# $title\n\n| Permission | What it allows | Proof | Roles |\n|---|---|---|---|\n"
+    for e in r.entries {
+        let who: Vec<str> = []
+        for role in r.roles {
+            for a in role.may {
+                if a.permission != e.id { continue }
+                who.push(if a.resource == "*" { role.name.clone() } else { "${role.name} (only `${a.resource}`)" })
+            }
+        }
+        let proof = match e.need {
+            .Session => "signed in"
+            .Passkey => "fresh passkey"
+            .Approval => "approval of the exact action"
+            .TwoPeople => "approval by two people"
+        }
+        let roles = std.text.join(who, ", ")
+        out.push("| `${e.id}` | ${e.about} | $proof | $roles |\n")
+    }
+    out.push("\n| Role | Who it is for |\n|---|---|\n")
+    for role in r.roles { out.push("| ${role.name} | ${role.about} |\n") }
+    out
+}

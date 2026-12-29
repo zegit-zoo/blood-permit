@@ -37,5 +37,7 @@ jobs:
       - run: blood check
       - run: blood test
       - run: blood run app.main
+      - name: Check that the catalog page is up to date
+        run: blood run app.catalog.main | diff examples/shop_auth/CATALOG.md -
       - name: Try the attacks
         run: sh attacks/run.sh

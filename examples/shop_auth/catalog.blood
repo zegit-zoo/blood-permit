@@ -1,0 +1,60 @@
+/// The shop's catalog: every permission and role, in one file.
+namespace shop_auth
+
+@derive(std.Json)
+pub struct ReadOrder { pub order: str }
+impl permit.Permission for ReadOrder {
+    fn id() -> str { "shop.order.read" }
+    fn about() -> str { "See an order" }
+    fn need() -> permit.Need { .Session }
+    fn resource(action: ReadOrder) -> str { action.order.clone() }
+}
+
+@derive(std.Json)
+pub struct CancelOrder { pub order: str }
+impl permit.Permission for CancelOrder {
+    fn id() -> str { "shop.order.cancel" }
+    fn about() -> str { "Cancel an order before it ships" }
+    fn need() -> permit.Need { .Passkey }
+    fn resource(action: CancelOrder) -> str { action.order.clone() }
+}
+
+@derive(std.Json)
+pub struct RefundOrder { pub order: str, pub cents: u64 }
+impl permit.Permission for RefundOrder {
+    fn id() -> str { "shop.order.refund" }
+    fn about() -> str { "Pay money back for an order" }
+    fn need() -> permit.Need { .Approval }
+    fn resource(action: RefundOrder) -> str { action.order.clone() }
+}
+
+@derive(std.Json)
+pub struct CloseShop { pub shop: str }
+impl permit.Permission for CloseShop {
+    fn id() -> str { "shop.close" }
+    fn about() -> str { "Close the shop and delete its data" }
+    fn need() -> permit.Need { .TwoPeople }
+    fn resource(action: CloseShop) -> str { action.shop.clone() }
+}
+
+pub fn load() -> permit.Rules<Shop> fails { permit.BadCatalog } {
+    permit.Rules.load(key(), [
+        permit.entry<ReadOrder>(),
+        permit.entry<CancelOrder>(),
+        permit.entry<RefundOrder>(),
+        permit.entry<CloseShop>(),
+    ], [
+        permit.Role { name: "manager", about: "Runs the shop", may: [
+            permit.allow<ReadOrder>("*"), permit.allow<CancelOrder>("*"), permit.allow<RefundOrder>("*"), permit.allow<CloseShop>("*"),
+        ] },
+        permit.Role { name: "clerk", about: "Works at the counter", may: [
+            permit.allow<ReadOrder>("*"), permit.allow<RefundOrder>("o-1"),
+        ] },
+        permit.Role { name: "robot", about: "Programs that call the API", may: [permit.allow<ReadOrder>("*")] },
+    ])?
+}
+
+/// The tests load the catalog, so a broken one never gets this far. If it did, nobody may do anything.
+priv fn rules() -> permit.Rules<Shop> { try { load()? } catch { permit.BadCatalog { .. } => permit.Rules.empty(key()) } }
+
+pub fn inventory() -> str { rules().inventory("Permissions in the shop") }
